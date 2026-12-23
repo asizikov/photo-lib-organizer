@@ -1,6 +1,6 @@
 using Organizer.Application.Services;
 
-namespace PhotoLib.Organizer.Application.Tests.Services;
+namespace Organizer.Application.Tests.Services;
 
 public class FileNameParserEdgeCaseTests
 {

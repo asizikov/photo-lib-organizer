@@ -1,11 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Organizer.Application.Persistence;
 using Organizer.Application.Services;
 using Organizer.Domain.Entities;
-using Organizer.Infrastructure.Persistence;
 
-namespace PhotoLib.Organizer.Application.Tests.Services;
+namespace Organizer.Application.Tests.Services;
 
 public sealed class FileCreatedDateUpdaterTests : IDisposable
 {
@@ -33,7 +33,6 @@ public sealed class FileCreatedDateUpdaterTests : IDisposable
         var services = new ServiceCollection();
         var databaseName = Guid.NewGuid().ToString();
         services.AddDbContext<ApplicationDbContext>(options => options.UseInMemoryDatabase(databaseName));
-        services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         await using (var scope = provider.CreateAsyncScope())

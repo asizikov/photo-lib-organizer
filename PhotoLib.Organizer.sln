@@ -4,10 +4,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{32012170-BC1
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Organizer.Application", "src\Organizer.Application\Organizer.Application.csproj", "{95E9907D-C752-4E89-AEDC-AF3D6193886D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Organizer.Domain", "src\Organizer.Domain\Organizer.Domain.csproj", "{51A29FF2-293F-41BD-893F-2CE7F4FC0BD1}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Organizer.Infrastructure.Persistence", "src\Organizer.Infrastructure.Persistence\Organizer.Infrastructure.Persistence.csproj", "{7DC4750F-E398-4DAC-A92C-C363E2E82FB6}"
-EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "dbscripts", "dbscripts", "{AF3C157E-91B5-4EAC-BDC0-10C8DD8C611D}"
 	ProjectSection(SolutionItems) = preProject
 		dbscripts\find-duplicates.sql = dbscripts\find-duplicates.sql
@@ -15,7 +11,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "dbscripts", "dbscripts", "{
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{35C9DF54-0888-4BAC-8FEF-8E16727ED4FF}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PhotoLib.Organizer.Application.Tests", "tests\PhotoLib.Organizer.Application.Tests\PhotoLib.Organizer.Application.Tests.csproj", "{307F2335-852B-4E83-820B-EA0D6E13E5F0}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Organizer.Application.Tests", "tests\Organizer.Application.Tests\Organizer.Application.Tests.csproj", "{307F2335-852B-4E83-820B-EA0D6E13E5F0}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -27,14 +23,6 @@ Global
 		{95E9907D-C752-4E89-AEDC-AF3D6193886D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{95E9907D-C752-4E89-AEDC-AF3D6193886D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{95E9907D-C752-4E89-AEDC-AF3D6193886D}.Release|Any CPU.Build.0 = Release|Any CPU
-		{51A29FF2-293F-41BD-893F-2CE7F4FC0BD1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{51A29FF2-293F-41BD-893F-2CE7F4FC0BD1}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{51A29FF2-293F-41BD-893F-2CE7F4FC0BD1}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{51A29FF2-293F-41BD-893F-2CE7F4FC0BD1}.Release|Any CPU.Build.0 = Release|Any CPU
-		{7DC4750F-E398-4DAC-A92C-C363E2E82FB6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{7DC4750F-E398-4DAC-A92C-C363E2E82FB6}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{7DC4750F-E398-4DAC-A92C-C363E2E82FB6}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{7DC4750F-E398-4DAC-A92C-C363E2E82FB6}.Release|Any CPU.Build.0 = Release|Any CPU
 		{307F2335-852B-4E83-820B-EA0D6E13E5F0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{307F2335-852B-4E83-820B-EA0D6E13E5F0}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{307F2335-852B-4E83-820B-EA0D6E13E5F0}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -45,8 +33,6 @@ Global
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{95E9907D-C752-4E89-AEDC-AF3D6193886D} = {32012170-BC1A-4E60-B0F3-7812823CDEB1}
-		{51A29FF2-293F-41BD-893F-2CE7F4FC0BD1} = {32012170-BC1A-4E60-B0F3-7812823CDEB1}
-		{7DC4750F-E398-4DAC-A92C-C363E2E82FB6} = {32012170-BC1A-4E60-B0F3-7812823CDEB1}
 		{307F2335-852B-4E83-820B-EA0D6E13E5F0} = {35C9DF54-0888-4BAC-8FEF-8E16727ED4FF}
 	EndGlobalSection
 EndGlobal

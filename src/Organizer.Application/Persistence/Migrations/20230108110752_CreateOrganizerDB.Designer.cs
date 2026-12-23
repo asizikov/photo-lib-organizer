@@ -5,15 +5,14 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-using Organizer.Infrastructure.Persistence;
 
 #nullable disable
 
-namespace Organizer.Infrastructure.Persistence.Migrations
+namespace Organizer.Application.Persistence.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20230109174106_AddLatLongLocation")]
-    partial class AddLatLongLocation
+    [Migration("20230108110752_CreateOrganizerDB")]
+    partial class CreateOrganizerDB
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -60,16 +59,6 @@ namespace Organizer.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
-                    b.Property<decimal?>("Latitude")
-                        .HasColumnType("decimal(9,6)");
-
-                    b.Property<string>("Location")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<decimal?>("Longitude")
-                        .HasColumnType("decimal(9,6)");
-
                     b.Property<DateTime?>("PhotoTaken")
                         .HasColumnType("datetime2");
 
@@ -78,8 +67,6 @@ namespace Organizer.Infrastructure.Persistence.Migrations
                     b.HasAlternateKey("FilePath");
 
                     b.HasIndex("Hash");
-
-                    b.HasIndex("Location");
 
                     b.ToTable("PhotoFiles");
                 });

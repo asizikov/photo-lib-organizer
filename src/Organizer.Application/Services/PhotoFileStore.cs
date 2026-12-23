@@ -1,6 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Organizer.Application.Persistence;
 using Organizer.Domain.Entities;
-using Organizer.Infrastructure.Persistence;
 
 namespace Organizer.Application.Services;
 
@@ -11,9 +11,9 @@ public interface IPhotoFileStore
 
 public class PhotoFileStore : IPhotoFileStore
 {
-    private readonly IApplicationDbContext dbContext;
+    private readonly ApplicationDbContext dbContext;
 
-    public PhotoFileStore(IApplicationDbContext dbContext)
+    public PhotoFileStore(ApplicationDbContext dbContext)
     {
         this.dbContext = dbContext;
     }

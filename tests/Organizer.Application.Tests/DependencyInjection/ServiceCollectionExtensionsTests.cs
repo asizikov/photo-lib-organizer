@@ -2,10 +2,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Organizer.Application.DependencyInjection;
+using Organizer.Application.Persistence;
 using Organizer.Application.Services;
-using Organizer.Infrastructure.Persistence;
 
-namespace PhotoLib.Organizer.Application.Tests.DependencyInjection;
+namespace Organizer.Application.Tests.DependencyInjection;
 
 public class ServiceCollectionExtensionsTests
 {
@@ -31,11 +31,13 @@ public class ServiceCollectionExtensionsTests
         Assert.NotNull(provider.GetRequiredService<IFileCreatedDateUpdater>());
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IPhotoFileIndexer>());
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IPhotoFileStore>());
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<ApplicationDbContext>());
 
         await using var scope = provider.CreateAsyncScope();
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IPhotoFileIndexer>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IPhotoFileStore>());
-        Assert.Same(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(),
-            scope.ServiceProvider.GetRequiredService<IApplicationDbContext>());
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await using var otherScope = provider.CreateAsyncScope();
+        Assert.NotSame(dbContext, otherScope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
     }
 }

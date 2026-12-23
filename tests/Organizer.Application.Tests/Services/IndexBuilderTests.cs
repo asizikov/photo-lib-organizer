@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Organizer.Application.Services;
 
-namespace PhotoLib.Organizer.Application.Tests.Services;
+namespace Organizer.Application.Tests.Services;
 
 public sealed class IndexBuilderTests : IDisposable
 {

@@ -1,9 +1,9 @@
-﻿using Microsoft.Extensions.Configuration;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Organizer.Application.Configuration;
+using Organizer.Application.Persistence;
 using Organizer.Application.Services;
-using Organizer.Domain.DependencyInjection;
-using Organizer.Infrastructure.Persistence.DependencyInjection;
 
 namespace Organizer.Application.DependencyInjection;
 
@@ -12,8 +12,8 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddApplication(this IServiceCollection services,
         IConfiguration contextConfiguration)
     {
-        services.AddDomain();
-        services.AddPersistence(contextConfiguration.GetConnectionString("PhotolibOrganizerDb")!);
+        var connectionString = contextConfiguration.GetConnectionString("PhotolibOrganizerDb")!;
+        services.AddDbContext<ApplicationDbContext>(options => options.UseSqlServer(connectionString));
 
         services.AddTransient<IFileDataExtractorService, FileDataExtractorService>();
         services.AddSingleton<IFileNameParser, FileNameParser>();

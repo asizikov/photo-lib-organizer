@@ -38,7 +38,20 @@ DOTNET_ROLL_FORWARD=Major dotnet test
 
 Use the same prefix with `dotnet run` for the console app if needed.
 
+## EF Core migrations
+
+The app project contains the SQL Server context, design-time factory, and existing migrations. With the `dotnet-ef` tool installed, check migration discovery and model parity from the repository root without connecting to SQL Server:
+
+```sh
+cd src/Organizer.Application
+dotnet ef migrations list --no-connect
+dotnet ef migrations has-pending-model-changes
+```
+
 ## Architecture
+
+- `src/Organizer.Application`: console host and workflow services, the `Domain` entity, and `Persistence` for EF Core.
+- `tests/Organizer.Application.Tests`: tests for the console app, including DI scopes and migration discovery.
 
 ```mermaid
 flowchart TD
@@ -65,7 +78,8 @@ flowchart TD
             PF --> STORE[PhotoFileStore]
         end
         
-        STORE --> DB[(MS SQL\nPhotoFiles)]
+        STORE --> CTX[ApplicationDbContext]
+        CTX --> DB[(MS SQL\nPhotoFiles)]
     end
 
     WF -->|after indexing| UFD[FileCreatedDateUpdater]
