@@ -24,19 +24,18 @@ public class WorkflowService(
         logger.LogInformation("WorkflowService.RunAsync");
 
         var stopwatch = Stopwatch.StartNew();
-        var processed = 0L;
-        var indexed = 0L;
+        var total = IndexRunResult.Empty;
 
         foreach (var sourceDirectory in config.Value.DirectoriesToProcess)
         {
-            var result = await indexBuilder.BuildIndexAsync(sourceDirectory, stoppingToken);
-            processed += result.Processed;
-            indexed += result.Indexed;
+            total += await indexBuilder.BuildIndexAsync(sourceDirectory, stoppingToken);
         }
 
         var elapsed = stopwatch.Elapsed.TotalSeconds;
-        logger.LogInformation("Indexing: indexed {Indexed} of {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
-            indexed, processed, elapsed, elapsed > 0 ? processed / elapsed : 0);
+        logger.LogInformation(
+            "Indexing: {New} new, {Updated} updated, {Unchanged} unchanged (skipped), {Pruned} pruned, {Failed} failed; {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
+            total.New, total.Updated, total.Unchanged, total.Pruned, total.Failed, total.Processed, elapsed,
+            elapsed > 0 ? total.Processed / elapsed : 0);
 
         await fileCreatedDateUpdater.UpdateFileCreatedDatesAsync(stoppingToken);
 

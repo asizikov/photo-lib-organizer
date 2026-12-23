@@ -40,10 +40,11 @@ public sealed class IndexBuilderTests : IDisposable
                     processed.Add(path);
                     return path == failing
                         ? throw new IOException("file is locked")
-                        : Task.FromResult(Guid.NewGuid());
+                        : Task.FromResult(IndexOutcome.New);
                 });
             return indexer.Object;
         });
+        services.AddScoped(_ => Mock.Of<IPhotoFileStore>());
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         var sut = new IndexBuilder(provider.GetRequiredService<IServiceScopeFactory>(),
@@ -51,7 +52,7 @@ public sealed class IndexBuilderTests : IDisposable
 
         var result = await sut.BuildIndexAsync(_root, CancellationToken.None);
 
-        Assert.Equal((3L, 2L), result);
+        Assert.Equal(new IndexRunResult(New: 2, Updated: 0, Unchanged: 0, Failed: 1, Pruned: 0), result);
         Assert.Equal(new[] { failing, nested, deeplyNested }.Order(), processed.Order());
         Assert.Equal(3, disposedScopes);
     }
@@ -78,7 +79,7 @@ public sealed class IndexBuilderTests : IDisposable
                 }
 
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                return Guid.NewGuid();
+                return IndexOutcome.New;
             });
         var services = new ServiceCollection().AddScoped<IPhotoFileIndexer>(_ => indexer.Object);
         await using var provider = services.BuildServiceProvider();

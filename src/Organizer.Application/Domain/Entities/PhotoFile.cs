@@ -7,6 +7,7 @@ public class PhotoFile
     public string FileExtension { get; set; } = string.Empty;
     public string FilePath { get; set; } = string.Empty;
     public long? FileSize { get; set; }
+    public DateTime? LastWriteTimeUtc { get; set; }
     public string? FileDescription { get; set; }
     public DateTime? PhotoTaken { get; set; }
     public DateTime? FileCreated { get; set; }
