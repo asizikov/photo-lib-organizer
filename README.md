@@ -6,7 +6,7 @@ Weekend-ish project that I use to organize a dump of my photos.
 
 There are a few things that it does at the moment: 
 
-* Scans a directory and builds an index (Filename, location, EXIF information, Hash)
+* Scans a directory and builds an index (Filename, location, EXIF information, Hash), skipping unchanged files on reruns and removing entries for deleted files
 * Finds potential duplicates by matching file hashes
 * Updates file created dates to photo taken date when mismatch is detected
 
@@ -46,6 +46,8 @@ DOTNET_ENVIRONMENT=Development dotnet run
 ```
 
 `AppConfiguration:OrganizerConfiguration:MaxDegreeOfParallelism` sets the maximum number of files processed concurrently in either phase. It defaults to `10` and must be positive. Compare the elapsed time and files/sec logged for each phase to tune it for your storage. Throughput counts all attempted files, including those skipped after an error.
+
+Reruns are incremental. A file whose path, size and last-write time (UTC) match its index entry is skipped without reading EXIF or hashing; anything else is re-indexed. Entries created before last-write times were stored are re-indexed once. After a directory is fully scanned, entries for files that no longer exist under it are removed. A configured directory that is missing or unreadable is skipped with a warning and its entries are kept, as are entries under unreadable subdirectories and files that failed to index. Each run logs new, updated, unchanged, pruned and failed counts.
 
 ## Test
 
@@ -90,7 +92,9 @@ flowchart TD
         INDEXLOOP -->|bounded concurrency| EXT[PhotoFileIndexer]
         
         subgraph extraction ["Per-file DI scope"]
-            EXT --> FDE[FileDataExtractorService]
+            EXT --> SKIP{Path, size and\nlast-write time\nmatch index?}
+            SKIP -->|yes| UNCHANGED[Skip: unchanged]
+            SKIP -->|no| FDE[FileDataExtractorService]
             
             FDE --> EXIF[Read EXIF metadata\nDate, GPS coords]
             FDE --> FNP[FileNameParser\nFallback date extraction]
@@ -104,6 +108,8 @@ flowchart TD
         
         STORE --> CTX[ApplicationDbContext]
         CTX --> DB[(SQLite\nPhotoFiles)]
+        INDEXLOOP -->|after a full scan| PRUNE[Prune entries for\ndeleted files]
+        PRUNE --> DB
     end
 
     WF -->|after indexing| UFD[FileCreatedDateUpdater]

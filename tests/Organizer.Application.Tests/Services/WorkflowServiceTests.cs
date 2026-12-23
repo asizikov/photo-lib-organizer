@@ -32,7 +32,7 @@ public class WorkflowServiceTests
 
         _indexBuilder
             .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((1L, 1L));
+            .ReturnsAsync(new IndexRunResult(1, 0, 0, 0, 0));
         _dateUpdater
             .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
@@ -60,7 +60,7 @@ public class WorkflowServiceTests
 
         _indexBuilder
             .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((1L, 1L));
+            .ReturnsAsync(new IndexRunResult(1, 0, 0, 0, 0));
         _dateUpdater
             .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

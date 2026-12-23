@@ -47,7 +47,9 @@ public class ApplicationDbContextFactoryTests
     {
         using var context = new ApplicationDbContextFactory().CreateDbContext([]);
 
-        Assert.EndsWith("_InitialSqlite", Assert.Single(context.Database.GetMigrations()));
+        Assert.Collection(context.Database.GetMigrations(),
+            migration => Assert.EndsWith("_InitialSqlite", migration),
+            migration => Assert.EndsWith("_AddLastWriteTimeUtc", migration));
         Assert.False(context.Database.HasPendingModelChanges());
     }
 
