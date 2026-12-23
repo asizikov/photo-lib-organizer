@@ -157,6 +157,53 @@ public sealed class OrganizerCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Duplicates_HtmlReplacesPreviousReportWithCurrentResults()
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        WritePhoto(photos, "one.jpg");
+        var duplicate = WritePhoto(photos, "duplicate.jpg");
+        var report = Path.Combine(_temp.FullName, "report.html");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        AssertSuccess(await RunAsync("duplicates", "--html", report));
+        Assert.Contains("duplicate.jpg", await File.ReadAllTextAsync(report, _timeout.Token));
+        File.Delete(duplicate);
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        var before = DatabaseSnapshot();
+
+        AssertSuccess(await RunAsync("duplicates", "--html", report));
+
+        var html = await File.ReadAllTextAsync(report, _timeout.Token);
+        Assert.Contains("No duplicates found.", html);
+        Assert.DoesNotContain("duplicate.jpg", html);
+        Assert.Equal(before, DatabaseSnapshot());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Duplicates_HtmlRefusesOtherFilesAndDirectories(bool directory)
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        var destination = Path.Combine(_temp.FullName, "not-a-report.html");
+        const string unrelatedHtml = "<!doctype html><html><head><title>Unrelated page</title></head><body>Keep this file and all its contents unchanged.</body></html>";
+        if (directory)
+            Directory.CreateDirectory(destination);
+        else
+            await File.WriteAllTextAsync(destination, unrelatedHtml, _timeout.Token);
+
+        var result = await RunAsync("duplicates", "--html", destination);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(directory ? "destination is a directory" : "not an existing duplicates report", result.Error);
+        if (directory)
+            Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+        else
+            Assert.Equal(unrelatedHtml, await File.ReadAllTextAsync(destination, _timeout.Token));
+        Assert.Empty(_temp.GetFiles(".duplicates-*.tmp"));
+    }
+
+    [Fact]
     public async Task Duplicates_HtmlRejectsDryRunWithoutCreatingFiles()
     {
         var result = await RunAsync("--dry-run", "duplicates", "--html", "report.html");
@@ -180,7 +227,7 @@ public sealed class OrganizerCliTests : IDisposable
         var result = await RunAsync("duplicates", "--html", DatabasePath + suffix);
 
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Contains(suffix.Length == 0 ? "destination already exists" : "SQLite sidecar filename", result.Error);
+        Assert.Contains(suffix.Length == 0 ? "cannot replace the SQLite index" : "SQLite sidecar filename", result.Error);
         Assert.Equal(before, DatabaseSnapshot());
         Assert.Empty(_temp.GetFiles(".duplicates-*.tmp"));
     }

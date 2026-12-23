@@ -35,6 +35,8 @@ internal sealed class ReadOnlyIndex
     public bool Exists => original is not null;
     public string ConnectionString { get; }
 
+    internal bool IsDatabasePath(string fullPath) => string.Equals(path, fullPath, StringComparison.OrdinalIgnoreCase);
+
     public void VerifyUnchanged()
     {
         if (ReadFileState(path + "-wal") is { Length: > 0 } || ReadFileState(path + "-journal") is { Length: > 0 })

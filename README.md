@@ -83,7 +83,7 @@ dotnet ef migrations has-pending-model-changes
 
 ## Find duplicates
 
-`duplicates` prints each matching hash, copy count, and the size and path of each copy. Add `--html <path>` to write a self-contained report instead. The destination directory must already exist, and the command will not overwrite a file. The report includes full local photo paths, so review it before sharing.
+`duplicates` prints each matching hash, copy count, and the size and path of each copy. Add `--html <path>` to write a self-contained report instead. The destination directory must already exist. Rerunning the command at the same path replaces the previous duplicates report, not other files. The report includes full local photo paths, so review it before sharing.
 
 The report counts all indexed files in duplicate groups and the extra copies beyond one per group. Reclaimable space is the sum of indexed sizes after keeping the largest copy in each group. Groups with missing sizes show unknown reclaimable space and are excluded from the total.
 

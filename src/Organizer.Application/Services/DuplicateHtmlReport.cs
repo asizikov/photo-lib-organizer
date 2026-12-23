@@ -5,6 +5,28 @@ namespace Organizer.Application.Services;
 
 internal static class DuplicateHtmlReport
 {
+    private static readonly string Header = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Duplicate photos report</title>
+        """.ReplaceLineEndings("\n");
+
+    internal static async Task<bool> IsReportAsync(string path, CancellationToken cancellationToken)
+    {
+        var file = new FileInfo(path);
+        if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length < Header.Length)
+            return false;
+
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true);
+        using var reader = new StreamReader(stream, leaveOpen: true);
+        var prefix = new char[Header.Length + Header.Count(c => c == '\n') + 2];
+        var count = await reader.ReadBlockAsync(prefix.AsMemory(), cancellationToken);
+        return new string(prefix, 0, count).ReplaceLineEndings("\n").StartsWith(Header + "\n", StringComparison.Ordinal);
+    }
+
     internal static async Task WriteAsync(TextWriter writer, IReadOnlyList<DuplicateFile> files, CancellationToken cancellationToken)
     {
         var groups = files.GroupBy(file => file.Hash, StringComparer.Ordinal)
@@ -13,13 +35,8 @@ internal static class DuplicateHtmlReport
             .ThenBy(group => group.Files.Key, StringComparer.Ordinal)
             .ToArray();
 
+        await WriteAsync(Header);
         await WriteAsync($$"""
-            <!doctype html>
-            <html lang="en">
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1">
-              <title>Duplicate photos report</title>
               <style>
                 :root { color-scheme: light dark; }
                 body { font: 1rem/1.5 system-ui, sans-serif; max-width: 72rem; margin: 2rem auto; padding: 0 1rem; }

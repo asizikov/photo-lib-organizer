@@ -32,7 +32,7 @@ internal static class OrganizerCli
         {
             Arity = ArgumentArity.ExactlyOne,
             HelpName = "path",
-            Description = "Write a self-contained HTML report to a new file."
+            Description = "Write or replace a self-contained HTML report."
         };
         index.Arguments.Add(directories);
         duplicates.Options.Add(html);
@@ -193,14 +193,16 @@ internal static class OrganizerCli
         var fileName = Path.GetFileName(outputPath).TrimEnd(' ', '.');
         if (fileName.Length == 0)
             throw new ArgumentException("Specify an HTML report file path.");
+        if (index.IsDatabasePath(outputPath))
+            throw new ArgumentException("The HTML report cannot replace the SQLite index.");
         if (fileName.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith("-journal", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException("The HTML report cannot use a SQLite sidecar filename.");
         }
-        if (Path.Exists(outputPath))
-            throw new IOException($"The HTML report destination already exists: {outputPath}");
+        if (Directory.Exists(outputPath))
+            throw new IOException($"The HTML report destination is a directory: {outputPath}");
 
         var files = new List<DuplicateFile>();
         await using (var scope = services.CreateAsyncScope())
@@ -221,9 +223,13 @@ internal static class OrganizerCli
                 await using var writer = new StreamWriter(stream, leaveOpen: true);
                 await DuplicateHtmlReport.WriteAsync(writer, files, cancellationToken);
             }
+            var replaceExisting = File.Exists(outputPath);
+            if (replaceExisting && !await DuplicateHtmlReport.IsReportAsync(outputPath, cancellationToken))
+                throw new IOException($"The HTML report destination is not an existing duplicates report: {outputPath}");
+
             index.VerifyUnchanged();
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(stagedPath, outputPath);
+            File.Move(stagedPath, outputPath, overwrite: replaceExisting);
             published = true;
         }
         finally
