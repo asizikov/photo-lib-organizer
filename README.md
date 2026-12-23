@@ -8,6 +8,37 @@ There are a few things that it does at the moment:
 * Detects duplicates based on hash value and build an html page for me to review
 * Updates file created dates to photo taken date when mismatch is detected
 
+## Prerequisites
+
+- A .NET SDK that can build `net10.0` (.NET 10 or later). Running the app or tests normally requires the .NET 10 runtime (`Microsoft.NETCore.App` 10.0.x), which is included in the .NET 10 SDK. A newer SDK can build the solution but does not provide the .NET 10 runtime.
+- Node.js and npm for the solution's web frontend build.
+- SQL Server for running the organizer. The dev container includes SQL Server 2022.
+
+## Build and run
+
+From the repository root, build the solution:
+
+```sh
+dotnet build
+```
+
+In `src/Organizer.Application/appsettings.json`, set `ConnectionStrings:PhotolibOrganizerDb` and `AppConfiguration:OrganizerConfiguration:DirectoriesToProcess` for your machine. The organizer can modify file creation dates, so use a test photo directory for the first run. Run from the application directory, where it looks for its settings:
+
+```sh
+cd src/Organizer.Application
+dotnet run
+```
+
+## Test
+
+From the repository root, run `dotnet test`. If you only have a newer runtime installed, opt in to major runtime roll-forward for that invocation:
+
+```sh
+DOTNET_ROLL_FORWARD=Major dotnet test
+```
+
+Use the same prefix with `dotnet run` for the console app if needed.
+
 ## Architecture
 
 ```mermaid
