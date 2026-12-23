@@ -6,18 +6,16 @@ namespace Organizer.Application.Services;
 
 public record StoredFileState(Guid Id, long? FileSize, DateTime? LastWriteTimeUtc);
 
+public record PhotoFileWrite(PhotoFile File, bool IsNew);
+
 public interface IPhotoFileStore
 {
-    Task<StoredFileState?> FindStateAsync(string filePath, CancellationToken cancellationToken);
+    Task<Dictionary<string, StoredFileState>> LoadIndexAsync(CancellationToken cancellationToken);
 
-    Task<Guid> CreateOrUpdateAsync(PhotoFile file, CancellationToken cancellationToken);
+    /// <summary>Inserts and updates the files in one transaction; nothing is written if any of them fails.</summary>
+    Task SaveBatchAsync(IReadOnlyList<PhotoFileWrite> writes, CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Deletes rows under <paramref name="rootDirectory"/> whose paths were not seen in the latest scan,
-    /// except rows under <paramref name="excludedDirectories"/> (directories that could not be read).
-    /// </summary>
-    Task<int> PruneAsync(string rootDirectory, IReadOnlySet<string> seenPaths,
-        IReadOnlyCollection<string> excludedDirectories, CancellationToken cancellationToken);
+    Task<int> DeleteAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 }
 
 public class PhotoFileStore(ApplicationDbContext dbContext) : IPhotoFileStore
@@ -26,68 +24,58 @@ public class PhotoFileStore(ApplicationDbContext dbContext) : IPhotoFileStore
 
     private readonly ApplicationDbContext dbContext = dbContext;
 
-    public Task<StoredFileState?> FindStateAsync(string filePath, CancellationToken cancellationToken) =>
-        dbContext.PhotoFiles
-            .AsNoTracking()
-            .Where(f => f.FilePath == filePath)
-            .Select(f => new StoredFileState(f.Id, f.FileSize, f.LastWriteTimeUtc))
-            .FirstOrDefaultAsync(cancellationToken);
-
-    public async Task<Guid> CreateOrUpdateAsync(PhotoFile file, CancellationToken cancellationToken)
+    public async Task<Dictionary<string, StoredFileState>> LoadIndexAsync(CancellationToken cancellationToken)
     {
-        var existingFile = await dbContext.PhotoFiles.FirstOrDefaultAsync(f => f.FilePath == file.FilePath,
-            cancellationToken: cancellationToken);
-        if (existingFile is null)
+        var index = new Dictionary<string, StoredFileState>(StringComparer.Ordinal);
+        var rows = dbContext.PhotoFiles
+            .AsNoTracking()
+            .Select(f => new { f.FilePath, State = new StoredFileState(f.Id, f.FileSize, f.LastWriteTimeUtc) })
+            .AsAsyncEnumerable();
+        await foreach (var row in rows.WithCancellation(cancellationToken))
         {
-            dbContext.PhotoFiles.Add(file);
-        }
-        else
-        {
-            existingFile.FileName = file.FileName;
-            existingFile.FileExtension = file.FileExtension;
-            existingFile.FileSize = file.FileSize;
-            existingFile.LastWriteTimeUtc = file.LastWriteTimeUtc;
-            existingFile.FileDescription = file.FileDescription;
-            existingFile.PhotoTaken = file.PhotoTaken;
-            existingFile.FileCreated = file.FileCreated;
-            existingFile.Hash = file.Hash;
-            existingFile.Latitude = file.Latitude;
-            existingFile.Longitude = file.Longitude;
-            existingFile.Location = file.Location;
-
-            dbContext.PhotoFiles.Update(existingFile);
+            index[row.FilePath] = row.State;
         }
 
-        await dbContext.SaveChangesAsync(cancellationToken);
-        return existingFile?.Id ?? file.Id;
+        return index;
     }
 
-    public async Task<int> PruneAsync(string rootDirectory, IReadOnlySet<string> seenPaths,
-        IReadOnlyCollection<string> excludedDirectories, CancellationToken cancellationToken)
+    public async Task SaveBatchAsync(IReadOnlyList<PhotoFileWrite> writes, CancellationToken cancellationToken)
     {
-        var rootPrefix = ToDirectoryPrefix(rootDirectory);
-        var excludedPrefixes = excludedDirectories.Select(ToDirectoryPrefix).ToArray();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            foreach (var write in writes)
+            {
+                if (write.IsNew)
+                {
+                    dbContext.PhotoFiles.Add(write.File);
+                }
+                else
+                {
+                    dbContext.PhotoFiles.Update(write.File);
+                }
+            }
 
-        // SQLite LIKE is case-insensitive, so re-check the prefix ordinally on the client.
-        var candidates = await dbContext.PhotoFiles
-            .AsNoTracking()
-            .Where(f => f.FilePath.StartsWith(rootPrefix))
-            .Select(f => new { f.Id, f.FilePath })
-            .ToListAsync(cancellationToken);
-        var staleIds = candidates
-            .Where(f => f.FilePath.StartsWith(rootPrefix, StringComparison.Ordinal)
-                        && !seenPaths.Contains(f.FilePath)
-                        && !excludedPrefixes.Any(prefix => f.FilePath.StartsWith(prefix, StringComparison.Ordinal)))
-            .Select(f => f.Id)
-            .ToList();
-        if (staleIds.Count == 0)
+            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        finally
+        {
+            // Keep the context reusable for an item-by-item retry after a failed batch.
+            dbContext.ChangeTracker.Clear();
+        }
+    }
+
+    public async Task<int> DeleteAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
         {
             return 0;
         }
 
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var deleted = 0;
-        foreach (var chunk in staleIds.Chunk(DeleteChunkSize))
+        foreach (var chunk in ids.Chunk(DeleteChunkSize))
         {
             deleted += await dbContext.PhotoFiles.Where(f => chunk.Contains(f.Id)).ExecuteDeleteAsync(cancellationToken);
         }
@@ -95,7 +83,4 @@ public class PhotoFileStore(ApplicationDbContext dbContext) : IPhotoFileStore
         await transaction.CommitAsync(cancellationToken);
         return deleted;
     }
-
-    private static string ToDirectoryPrefix(string directory) =>
-        Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
 }

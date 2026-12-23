@@ -13,6 +13,7 @@ public class ServiceCollectionExtensionsTests
 {
     [Theory]
     [InlineData("MaxDegreeOfParallelism", "0", "MaxDegreeOfParallelism must be greater than zero.")]
+    [InlineData("WriteBatchSize", "0", "WriteBatchSize must be greater than zero.")]
     [InlineData("DirectoriesToProcess:0", " ", "DirectoriesToProcess must not contain blank paths.")]
     public async Task AddApplication_RejectsInvalidOrganizerOptionsAtStartup(string key, string value, string error)
     {

@@ -24,12 +24,10 @@ public class WorkflowService(
         logger.LogInformation("WorkflowService.RunAsync");
 
         var stopwatch = Stopwatch.StartNew();
-        var total = IndexRunResult.Empty;
-
-        foreach (var sourceDirectory in config.Value.DirectoriesToProcess)
-        {
-            total += await indexBuilder.BuildIndexAsync(sourceDirectory, stoppingToken);
-        }
+        var directories = config.Value.DirectoriesToProcess;
+        var total = directories.Length > 0
+            ? await indexBuilder.BuildIndexAsync(directories, stoppingToken)
+            : IndexRunResult.Empty;
 
         var elapsed = stopwatch.Elapsed.TotalSeconds;
         logger.LogInformation(

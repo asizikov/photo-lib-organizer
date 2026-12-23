@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -9,53 +10,72 @@ using Organizer.Domain.Entities;
 
 namespace Organizer.Application.Tests.Services;
 
-public sealed class FileCreatedDateUpdaterTests : IDisposable
+public sealed class FileCreatedDateUpdaterTests : IAsyncLifetime
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "photolib-tests-" + Guid.NewGuid());
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("photolib-dates-");
+    private ServiceProvider _provider = null!;
 
-    public FileCreatedDateUpdaterTests()
+    public async Task InitializeAsync()
     {
-        Directory.CreateDirectory(_root);
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(_root.FullName, "index.db"),
+            Pooling = false
+        }.ToString();
+        _provider = new ServiceCollection()
+            .AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString))
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = _provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.MigrateAsync();
     }
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public async Task DisposeAsync()
+    {
+        await _provider.DisposeAsync();
+        _root.Delete(recursive: true);
+    }
 
-    [Fact]
-    public async Task UpdateFileCreatedDatesAsync_PersistsFileCreatedAndSkipsFilesThatFail()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(500)]
+    public async Task UpdateFileCreatedDatesAsync_PersistsFileCreatedInBatchesAndSkipsFilesThatFail(int batchSize)
     {
         var photoTaken = new DateTime(2020, 1, 2, 3, 4, 5);
-        var existingPath = Path.Combine(_root, "photo.jpg");
-        File.WriteAllText(existingPath, "content");
-        var existing = new PhotoFile { Id = Guid.NewGuid(), FilePath = existingPath, PhotoTaken = photoTaken };
-        var missing = new PhotoFile
+        var existing = Enumerable.Range(0, 3).Select(i =>
         {
-            Id = Guid.NewGuid(), FilePath = Path.Combine(_root, "deleted.jpg"), PhotoTaken = photoTaken
-        };
-
-        var services = new ServiceCollection();
-        var databaseName = Guid.NewGuid().ToString();
-        services.AddDbContext<ApplicationDbContext>(options => options.UseInMemoryDatabase(databaseName));
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-
-        await using (var scope = provider.CreateAsyncScope())
+            var path = Path.Combine(_root.FullName, $"photo{i}.jpg");
+            File.WriteAllText(path, "content");
+            return NewPhoto(path, photoTaken);
+        }).ToArray();
+        var missing = NewPhoto(Path.Combine(_root.FullName, "deleted.jpg"), photoTaken);
+        await using (var scope = _provider.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            context.PhotoFiles.AddRange(existing, missing);
+            context.PhotoFiles.AddRange([.. existing, missing]);
             await context.SaveChangesAsync();
         }
 
-        var sut = new FileCreatedDateUpdater(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<FileCreatedDateUpdater>.Instance, Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 1 }));
+        var sut = new FileCreatedDateUpdater(_provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<FileCreatedDateUpdater>.Instance,
+            Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 2, WriteBatchSize = batchSize }));
 
         await sut.UpdateFileCreatedDatesAsync(CancellationToken.None);
 
-        await using (var scope = provider.CreateAsyncScope())
+        await using (var scope = _provider.CreateAsyncScope())
         {
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var updated = await context.PhotoFiles.SingleAsync(x => x.Id == existing.Id);
-            var skipped = await context.PhotoFiles.SingleAsync(x => x.Id == missing.Id);
-            Assert.Equal(photoTaken, updated.FileCreated);
-            Assert.Null(skipped.FileCreated);
+            var rows = await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().PhotoFiles
+                .AsNoTracking().ToDictionaryAsync(x => x.Id);
+            Assert.All(existing, file => Assert.Equal(photoTaken, rows[file.Id].FileCreated));
+            Assert.Null(rows[missing.Id].FileCreated);
         }
     }
+
+    private static PhotoFile NewPhoto(string path, DateTime photoTaken) => new()
+    {
+        Id = Guid.NewGuid(),
+        FilePath = path,
+        FileName = Path.GetFileName(path),
+        FileExtension = ".jpg",
+        PhotoTaken = photoTaken
+    };
 }

@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using Organizer.Domain.Entities;
 
 namespace Organizer.Application.Services;
 
@@ -10,21 +11,23 @@ public enum IndexOutcome
     Failed
 }
 
+/// <summary>The outcome for one file and, for new or updated files, the entity to persist.</summary>
+public record IndexedFile(IndexOutcome Outcome, PhotoFile? File = null);
+
 public interface IPhotoFileIndexer
 {
-    Task<IndexOutcome> IndexFileAsync(string filePath, CancellationToken cancellationToken);
+    Task<IndexedFile> IndexFileAsync(string filePath, StoredFileState? stored, CancellationToken cancellationToken);
 }
 
 public class PhotoFileIndexer(
     IFileDataExtractorService fileDataExtractorService,
-    ILogger<PhotoFileIndexer> logger,
-    IPhotoFileStore photoFileStore) : IPhotoFileIndexer
+    ILogger<PhotoFileIndexer> logger) : IPhotoFileIndexer
 {
     private readonly IFileDataExtractorService fileDataExtractorService = fileDataExtractorService;
     private readonly ILogger<PhotoFileIndexer> logger = logger;
-    private readonly IPhotoFileStore photoFileStore = photoFileStore;
 
-    public async Task<IndexOutcome> IndexFileAsync(string filePath, CancellationToken cancellationToken)
+    public async Task<IndexedFile> IndexFileAsync(string filePath, StoredFileState? stored,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -33,16 +36,20 @@ public class PhotoFileIndexer(
             var fileSize = fileInfo.Length;
             var lastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
 
-            var stored = await photoFileStore.FindStateAsync(filePath, cancellationToken);
             if (stored is not null && stored.FileSize == fileSize && stored.LastWriteTimeUtc == lastWriteTimeUtc)
             {
-                return IndexOutcome.Unchanged;
+                return new IndexedFile(IndexOutcome.Unchanged);
             }
 
             var file = await fileDataExtractorService.ExtractFileDataAsync(filePath, cancellationToken);
             file.LastWriteTimeUtc = lastWriteTimeUtc;
-            await photoFileStore.CreateOrUpdateAsync(file, cancellationToken);
-            return stored is null ? IndexOutcome.New : IndexOutcome.Updated;
+            if (stored is null)
+            {
+                return new IndexedFile(IndexOutcome.New, file);
+            }
+
+            file.Id = stored.Id;
+            return new IndexedFile(IndexOutcome.Updated, file);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -53,6 +60,6 @@ public class PhotoFileIndexer(
             logger.LogError(ex, "Failed to index file {FilePath}, skipping", filePath);
         }
 
-        return IndexOutcome.Failed;
+        return new IndexedFile(IndexOutcome.Failed);
     }
 }

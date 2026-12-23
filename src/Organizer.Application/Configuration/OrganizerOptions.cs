@@ -7,4 +7,6 @@ public class OrganizerOptions
     public string[] DirectoriesToProcess { get; set; } = [];
 
     public int MaxDegreeOfParallelism { get; set; } = 10;
+
+    public int WriteBatchSize { get; set; } = 500;
 }

@@ -47,6 +47,8 @@ DOTNET_ENVIRONMENT=Development dotnet run
 
 `AppConfiguration:OrganizerConfiguration:MaxDegreeOfParallelism` sets the maximum number of files processed concurrently in either phase. It defaults to `10` and must be positive. Compare the elapsed time and files/sec logged for each phase to tune it for your storage. Throughput counts all attempted files, including those skipped after an error.
 
+Database writes in both phases go through a single writer in batches of `AppConfiguration:OrganizerConfiguration:WriteBatchSize` rows (default `500`, must be positive), each batch in its own transaction. If a batch fails, it is retried row by row so only the failing file is skipped. A cancelled run (Ctrl+C) never leaves a partially written batch: batches already committed are kept and the next run continues from there.
+
 Reruns are incremental. A file whose path, size and last-write time (UTC) match its index entry is skipped without reading EXIF or hashing; anything else is re-indexed. Entries created before last-write times were stored are re-indexed once. After a directory is fully scanned, entries for files that no longer exist under it are removed. A configured directory that is missing or unreadable is skipped with a warning and its entries are kept, as are entries under unreadable subdirectories and files that failed to index. Each run logs new, updated, unchanged, pruned and failed counts.
 
 ## Test
@@ -84,10 +86,12 @@ flowchart TD
     Start([Application Start]) --> INIT[Apply SQLite migrations and enable WAL]
     INIT --> WF[WorkflowService\nBackgroundService]
 
-    WF -->|for each configured directory| BI[IndexBuilder]
+    WF -->|all configured directories| BI[IndexBuilder]
     
     subgraph indexing ["Phase 1: Build Index"]
-        BI --> ENUM[Recursively enumerate files]
+        BI --> LOAD[Load existing index once
+path, size, last-write time]
+        LOAD --> ENUM[Recursively enumerate files]
         ENUM -->|lazy file paths| INDEXLOOP[Parallel.ForEachAsync]
         INDEXLOOP -->|bounded concurrency| EXT[PhotoFileIndexer]
         
@@ -103,9 +107,11 @@ flowchart TD
             EXIF --> PF[PhotoFile entity]
             FNP --> PF
             HASH --> PF
-            PF --> STORE[PhotoFileStore]
         end
         
+        PF -->|bounded channel| WRITER[Single writer
+WriteBatchSize rows per transaction]
+        WRITER --> STORE[PhotoFileStore]
         STORE --> CTX[ApplicationDbContext]
         CTX --> DB[(SQLite\nPhotoFiles)]
         INDEXLOOP -->|after a full scan| PRUNE[Prune entries for\ndeleted files]
@@ -119,7 +125,9 @@ flowchart TD
         DB --> QUERY
         QUERY -->|streamed rows| DATELOOP[Parallel.ForEachAsync]
         DATELOOP -->|bounded concurrency| SETDATE[Set file creation time\nto PhotoTaken date]
-        SETDATE -->|persist FileCreated| DB
+        SETDATE -->|bounded channel| DATEWRITER[Single writer
+batched FileCreated updates]
+        DATEWRITER --> DB
     end
 
     style indexing fill:#e8f4f8,stroke:#2196F3

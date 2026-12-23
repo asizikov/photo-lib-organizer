@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Organizer.Application.Configuration;
@@ -11,18 +10,11 @@ public record IndexRunResult(long New, long Updated, long Unchanged, long Failed
     public static readonly IndexRunResult Empty = new(0, 0, 0, 0, 0);
 
     public long Processed => New + Updated + Unchanged + Failed;
-
-    public static IndexRunResult operator +(IndexRunResult left, IndexRunResult right) => new(
-        left.New + right.New,
-        left.Updated + right.Updated,
-        left.Unchanged + right.Unchanged,
-        left.Failed + right.Failed,
-        left.Pruned + right.Pruned);
 }
 
 public interface IIndexBuilder
 {
-    Task<IndexRunResult> BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken);
+    Task<IndexRunResult> BuildIndexAsync(IReadOnlyList<string> sourceDirectories, CancellationToken stoppingToken);
 }
 
 public class IndexBuilder(
@@ -42,32 +34,78 @@ public class IndexBuilder(
     private readonly ILogger<IndexBuilder> logger = logger;
     private readonly IOptions<OrganizerOptions> options = options;
 
-    public async Task<IndexRunResult> BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken)
+    public async Task<IndexRunResult> BuildIndexAsync(IReadOnlyList<string> sourceDirectories,
+        CancellationToken stoppingToken)
     {
         stoppingToken.ThrowIfCancellationRequested();
-        if (!Directory.Exists(sourceDirectory))
+        var roots = new List<string>();
+        // Missing roots are also protected from pruning by any other configured root that contains them.
+        var unreadableDirectories = new List<string>();
+        foreach (var sourceDirectory in sourceDirectories)
         {
-            logger.LogWarning("Directory {Directory} is missing or inaccessible; skipping it and not pruning its index entries",
-                sourceDirectory);
+            if (Directory.Exists(sourceDirectory))
+            {
+                roots.Add(sourceDirectory);
+            }
+            else
+            {
+                logger.LogWarning("Directory {Directory} is missing or inaccessible; skipping it and not pruning its index entries",
+                    sourceDirectory);
+                unreadableDirectories.Add(sourceDirectory);
+            }
+        }
+
+        if (roots.Count == 0)
+        {
             return IndexRunResult.Empty;
         }
 
-        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
-        var unreadableDirectories = new ConcurrentQueue<string>();
-        var files = EnumerateFiles(sourceDirectory, seenPaths, unreadableDirectories);
-        var counts = new long[Enum.GetValues<IndexOutcome>().Length];
-        await Parallel.ForEachAsync(files, new ParallelOptions
+        Dictionary<string, StoredFileState> index;
+        await using (var scope = scopeFactory.CreateAsyncScope())
         {
-            CancellationToken = stoppingToken,
-            MaxDegreeOfParallelism = options.Value.MaxDegreeOfParallelism
-        }, async (filePath, token) =>
-        {
-            token.ThrowIfCancellationRequested();
-            var outcome = await ProcessFileAsync(filePath, token);
-            Interlocked.Increment(ref counts[(int)outcome]);
-        });
+            index = await scope.ServiceProvider.GetRequiredService<IPhotoFileStore>().LoadIndexAsync(stoppingToken);
+        }
 
-        var pruned = await PruneAsync(sourceDirectory, seenPaths, unreadableDirectories, stoppingToken);
+        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        var files = roots.SelectMany(root => EnumerateFiles(root, seenPaths, unreadableDirectories));
+        var counts = new long[Enum.GetValues<IndexOutcome>().Length];
+
+        await BatchPipeline.RunAsync<PhotoFileWrite>(
+            (writer, token) => Parallel.ForEachAsync(files, new ParallelOptions
+            {
+                CancellationToken = token,
+                MaxDegreeOfParallelism = options.Value.MaxDegreeOfParallelism
+            }, async (filePath, fileToken) =>
+            {
+                fileToken.ThrowIfCancellationRequested();
+                var result = await ProcessFileAsync(filePath, index.GetValueOrDefault(filePath), fileToken);
+                if (result.File is null)
+                {
+                    Interlocked.Increment(ref counts[(int)result.Outcome]);
+                }
+                else
+                {
+                    await writer.WriteAsync(new PhotoFileWrite(result.File, result.Outcome == IndexOutcome.New), fileToken);
+                }
+            }),
+            async (batch, token) =>
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<IPhotoFileStore>().SaveBatchAsync(batch, token);
+                foreach (var write in batch)
+                {
+                    Interlocked.Increment(ref counts[(int)(write.IsNew ? IndexOutcome.New : IndexOutcome.Updated)]);
+                }
+            },
+            (write, ex) =>
+            {
+                logger.LogError(ex, "Failed to save index entry for file {FilePath}, skipping", write.File.FilePath);
+                Interlocked.Increment(ref counts[(int)IndexOutcome.Failed]);
+            },
+            options.Value.WriteBatchSize,
+            stoppingToken);
+
+        var pruned = await PruneAsync(roots, index, seenPaths, unreadableDirectories, stoppingToken);
         return new IndexRunResult(
             counts[(int)IndexOutcome.New],
             counts[(int)IndexOutcome.Updated],
@@ -77,8 +115,9 @@ public class IndexBuilder(
     }
 
     // Parallel.ForEachAsync pulls from the source enumerator under a lock, so the collections are written serially.
+    // A file under overlapping roots is yielded once.
     private IEnumerable<string> EnumerateFiles(string root, HashSet<string> seenPaths,
-        ConcurrentQueue<string> unreadableDirectories)
+        List<string> unreadableDirectories)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -98,7 +137,7 @@ public class IndexBuilder(
             {
                 logger.LogWarning(ex, "Directory {Directory} could not be read; skipping it and not pruning its index entries",
                     directory);
-                unreadableDirectories.Enqueue(directory);
+                unreadableDirectories.Add(directory);
                 continue;
             }
 
@@ -109,32 +148,45 @@ public class IndexBuilder(
 
             foreach (var file in filesInDirectory)
             {
-                seenPaths.Add(file);
-                yield return file;
+                if (seenPaths.Add(file))
+                {
+                    yield return file;
+                }
             }
         }
     }
 
-    private async Task<long> PruneAsync(string sourceDirectory, IReadOnlySet<string> seenPaths,
-        IReadOnlyCollection<string> unreadableDirectories, CancellationToken stoppingToken)
+    private async Task<long> PruneAsync(IReadOnlyList<string> roots, Dictionary<string, StoredFileState> index,
+        HashSet<string> seenPaths, List<string> unreadableDirectories, CancellationToken stoppingToken)
     {
-        if (unreadableDirectories.Contains(sourceDirectory))
+        var rootPrefixes = roots.Select(ToDirectoryPrefix).ToArray();
+        var excludedPrefixes = unreadableDirectories.Select(ToDirectoryPrefix).ToArray();
+        var staleIds = index
+            .Where(entry => !seenPaths.Contains(entry.Key)
+                            && rootPrefixes.Any(prefix => entry.Key.StartsWith(prefix, StringComparison.Ordinal))
+                            && !excludedPrefixes.Any(prefix => entry.Key.StartsWith(prefix, StringComparison.Ordinal)))
+            .Select(entry => entry.Value.Id)
+            .ToArray();
+        if (staleIds.Length == 0)
         {
             return 0;
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IPhotoFileStore>();
-        return await store.PruneAsync(sourceDirectory, seenPaths, unreadableDirectories, stoppingToken);
+        return await scope.ServiceProvider.GetRequiredService<IPhotoFileStore>().DeleteAsync(staleIds, stoppingToken);
     }
 
-    private async Task<IndexOutcome> ProcessFileAsync(string filePath, CancellationToken stoppingToken)
+    private static string ToDirectoryPrefix(string directory) =>
+        Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
+
+    private async Task<IndexedFile> ProcessFileAsync(string filePath, StoredFileState? stored,
+        CancellationToken stoppingToken)
     {
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var indexer = scope.ServiceProvider.GetRequiredService<IPhotoFileIndexer>();
-            return await indexer.IndexFileAsync(filePath, stoppingToken);
+            return await indexer.IndexFileAsync(filePath, stored, stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -143,7 +195,7 @@ public class IndexBuilder(
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to process file {FilePath}, skipping", filePath);
-            return IndexOutcome.Failed;
+            return new IndexedFile(IndexOutcome.Failed);
         }
     }
 }
