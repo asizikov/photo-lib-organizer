@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@ViewData["Title"] · Photo Library</title>
+    <link rel="stylesheet" href="~/site.css" asp-append-version="true">
+    @await RenderSectionAsync("Head", required: false)
+</head>
+<body class="@ViewData["BodyClass"]">
+    <header class="shell topbar">
+        <a class="brand" asp-page="/Index">Photo Library</a>
+        <nav aria-label="Main navigation">
+            @foreach (var (destination, label) in new[] { ("/Index", "Summary"), ("/Duplicates", "Duplicates"), ("/Map", "Map") })
+            {
+                <a asp-page="@destination" aria-current="@(ViewContext.RouteData.Values["page"] as string == destination ? "page" : null)">@label</a>
+            }
+        </nav>
+    </header>
+    <main class="shell">
+        @RenderBody()
+    </main>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

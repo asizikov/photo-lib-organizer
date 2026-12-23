@@ -1,0 +1,38 @@
+@page
+@{
+    ViewData["Title"] = "Map";
+    ViewData["BodyClass"] = "map-page";
+}
+@section Head {
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+}
+<div class="map-toolbar">
+    <h1>Photo map</h1>
+    <p id="map-status" role="status">Loading the map…</p>
+    <small id="map-help">Zoom in for photo previews.</small>
+    <small id="map-tile-warning" role="status" hidden>Some background tiles could not be loaded.</small>
+    <noscript>The map requires JavaScript.</noscript>
+</div>
+<div class="map-stage">
+    <div id="photo-map" class="panel" role="region" aria-label="Map of indexed photo locations" aria-describedby="map-help"></div>
+    <section id="map-files" class="panel" aria-labelledby="map-files-heading" hidden>
+        <header class="map-files-header">
+            <div>
+                <h2 id="map-files-heading" tabindex="-1">Photos at this location</h2>
+                <p id="map-file-status" role="status"></p>
+            </div>
+            <button id="map-files-close" type="button" aria-label="Close location gallery">Close</button>
+        </header>
+        <ul id="map-file-list"></ul>
+        <nav class="pager" aria-label="Location gallery pages">
+            <button id="map-files-previous" type="button" hidden>Previous</button>
+            <button id="map-files-next" type="button" hidden>Next</button>
+        </nav>
+    </section>
+</div>
+@section Scripts {
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous" defer></script>
+    <script src="~/map.js" asp-append-version="true" type="module"></script>
+}

@@ -67,6 +67,20 @@ The CLI reports elapsed time and file counts for each completed phase and total 
 
 Reruns are incremental. A file whose path, size and last-write time (UTC) match its index entry is skipped without reading EXIF or hashing; anything else is re-indexed. Entries created before last-write times were stored are re-indexed once. After a directory is fully scanned, entries for files that no longer exist under it are removed. A configured directory that is missing or unreadable is skipped with a warning and its entries are kept, as are entries under unreadable subdirectories and files that failed to index. Each run logs new, updated, unchanged, pruned and failed counts.
 
+## Browse the photo index
+
+The ASP.NET Core dashboard reads an existing SQLite index and does not migrate it or change any photos. Run `index` first, then from the repository root:
+
+```sh
+dotnet run --project src/Organizer.Web -- --urls http://localhost:5180 --ConnectionStrings:PhotolibOrganizerDb "Data Source=/absolute/path/to/photo-index.db"
+```
+
+Open <http://localhost:5180>. **Summary** shows the number of indexed files, duplicate groups, extra copies and geotagged files. **Duplicates** compares any copy to the first in its hash group, with indexed metadata and available previews.
+
+**Map** fetches at most 96 clusters per visible area. Zoom in to see up to eight photo previews, then select a preview to open a dismissible gallery without leaving the map. The gallery shows 20 files per page and loads previews as you scroll within it. JPEG, PNG and WebP previews use the browser's image decoder. HEIC and HEIF previews use a WebAssembly decoder loaded from jsDelivr; photos are decoded locally and never sent to the CDN.
+
+The dashboard is intended for local use with a trusted index and only accepts loopback requests. SQLite opens the database read-only, but WAL mode can use sidecar files. The map requires internet access for Leaflet and OpenStreetMap tiles; tile requests reveal the map area being viewed to OpenStreetMap, but do not include the indexed photos or metadata.
+
 ## Test
 
 From the repository root, run `dotnet test`. The integration test uses synthetic photos and a temporary SQLite file with no external services.
@@ -101,7 +115,9 @@ test -f "$db" && sqlite3 -bail -header -column -cmd 'PRAGMA query_only = ON;' "$
 ## Architecture
 
 - `src/Organizer.Application`: console host and workflow services, the `Domain` entity, and `Persistence` for EF Core.
+- `src/Organizer.Web`: local, read-only ASP.NET Core dashboard backed by the same SQLite index.
 - `tests/Organizer.Application.Tests`: tests for the console app, including DI scopes and migration discovery.
+- `tests/Organizer.Web.Tests`: SQLite query tests for the dashboard, including a 45,000-file map fixture.
 
 ```mermaid
 flowchart TD

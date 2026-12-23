@@ -1,0 +1,66 @@
+@page
+@model DuplicatesModel
+@{
+    ViewData["Title"] = "Duplicates";
+}
+@section Scripts {
+    @if (Model.Comparison is { } comparison &&
+        (comparison.First.RequiresHeifDecoder || comparison.Second.RequiresHeifDecoder))
+    {
+        <script src="~/heif-preview.js" asp-append-version="true" type="module"></script>
+    }
+}
+<p class="eyebrow">Exact hash matches</p>
+<h1>Duplicate comparison</h1>
+<p class="lede">Compare indexed metadata and available previews. No files are changed.</p>
+<div class="duplicate-layout">
+    <aside class="panel group-list" aria-label="Duplicate groups">
+        <h2>Groups</h2>
+        @if (Model.Groups.Items.Count == 0)
+        {
+            <p>No duplicate groups on this page.</p>
+        }
+        @foreach (var group in Model.Groups.Items)
+        {
+            <a asp-route-groupPage="@Model.GroupPage" asp-route-hash="@group.Hash"
+               aria-current="@(group.Hash == Model.Hash ? "true" : null)">
+                <code>@group.Hash</code><span>@group.Count.ToString("N0") copies</span>
+            </a>
+        }
+        <nav class="pager" aria-label="Group pages">
+            @if (Model.GroupPage > 1)
+            {
+                <a asp-route-groupPage="@(Model.GroupPage - 1)">Previous</a>
+            }
+            <span>Page @Model.GroupPage</span>
+            @if (Model.Groups.HasNext)
+            {
+                <a asp-route-groupPage="@(Model.GroupPage + 1)">Next</a>
+            }
+        </nav>
+    </aside>
+    @if (Model.Comparison is { } pair)
+    {
+        <section aria-label="Side-by-side comparison">
+            <div class="compare-heading">
+                <h2>Copy 1 vs. @Model.Copy <small>of @pair.Count.ToString("N0")</small></h2>
+                <nav class="pager" aria-label="Compare another copy">
+                    @if (Model.Copy > 2)
+                    {
+                        <a asp-route-groupPage="@Model.GroupPage" asp-route-hash="@Model.Hash"
+                           asp-route-copy="@(Model.Copy - 1)">Previous copy</a>
+                    }
+                    @if (Model.Copy < pair.Count)
+                    {
+                        <a asp-route-groupPage="@Model.GroupPage" asp-route-hash="@Model.Hash"
+                           asp-route-copy="@(Model.Copy + 1)">Next copy</a>
+                    }
+                </nav>
+            </div>
+            <div class="comparison">
+                <partial name="_Photo" model="pair.First" />
+                <partial name="_Photo" model="pair.Second" />
+            </div>
+        </section>
+    }
+</div>
