@@ -1,17 +1,24 @@
 ﻿using System.Threading.Channels;
 using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Organizer.Application.Commands;
 
 public class BuildIndexCommandHandler : IRequestHandler<BuildIndexCommand>
 {
-    private readonly IMediator mediator;
+    private static readonly EnumerationOptions FileEnumerationOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true
+    };
+
+    private readonly IServiceScopeFactory scopeFactory;
     private readonly ILogger<BuildIndexCommandHandler> logger;
 
-    public BuildIndexCommandHandler(IMediator mediator,ILogger<BuildIndexCommandHandler> logger)
+    public BuildIndexCommandHandler(IServiceScopeFactory scopeFactory, ILogger<BuildIndexCommandHandler> logger)
     {
-        this.mediator = mediator;
+        this.scopeFactory = scopeFactory;
         this.logger = logger;
     }
 
@@ -40,18 +47,23 @@ public class BuildIndexCommandHandler : IRequestHandler<BuildIndexCommand>
     private async Task ProducerTask(ChannelWriter<string> writer, string directory, CancellationToken stoppingToken)
     {
         logger.LogInformation("ProducerTasks started");
-        foreach (var filePath in Directory.EnumerateFiles(directory))
+        try
         {
-            if (stoppingToken.IsCancellationRequested)
+            foreach (var filePath in Directory.EnumerateFiles(directory, "*", FileEnumerationOptions))
             {
-                logger.LogInformation("CancellationRequested");
-                break;
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogInformation("CancellationRequested");
+                    break;
+                }
+
+                await writer.WriteAsync(filePath, stoppingToken);
             }
-
-            await writer.WriteAsync(filePath, stoppingToken);
         }
-
-        writer.Complete();
+        finally
+        {
+            writer.TryComplete();
+        }
     }
 
     private IEnumerable<Task> InitFileDataExtractors(Channel<string> channel, CancellationToken stoppingToken)
@@ -79,13 +91,35 @@ public class BuildIndexCommandHandler : IRequestHandler<BuildIndexCommand>
 
                 if (channel.Reader.TryRead(out var filePath))
                 {
-                    await mediator.Send(new ExtractDataFromFileCommand { FilePath = filePath }, stoppingToken);
-                    counter++;
+                    if (await ProcessFileAsync(filePath, stoppingToken))
+                    {
+                        counter++;
+                    }
                 }
             }
 
             logger.LogInformation("Data Extractor Thread {TaskId} finished, inserted {Counter} records", taskId,
                 counter);
+        }
+    }
+
+    private async Task<bool> ProcessFileAsync(string filePath, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var id = await mediator.Send(new ExtractDataFromFileCommand { FilePath = filePath }, stoppingToken);
+            return id != Guid.Empty;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to process file {FilePath}, skipping", filePath);
+            return false;
         }
     }
 }
