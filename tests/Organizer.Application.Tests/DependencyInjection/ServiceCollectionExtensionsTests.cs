@@ -11,6 +11,24 @@ namespace Organizer.Application.Tests.DependencyInjection;
 
 public class ServiceCollectionExtensionsTests
 {
+    [Theory]
+    [InlineData("MaxDegreeOfParallelism", "0", "MaxDegreeOfParallelism must be greater than zero.")]
+    [InlineData("DirectoriesToProcess:0", " ", "DirectoriesToProcess must not contain blank paths.")]
+    public async Task AddApplication_RejectsInvalidOrganizerOptionsAtStartup(string key, string value, string error)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"{OrganizerOptions.Key}:{key}"] = value
+        });
+        builder.Services.AddApplication(builder.Configuration);
+        using var host = builder.Build();
+
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+
+        Assert.Contains(error, exception.Message);
+    }
+
     [Fact]
     public async Task AddApplication_ResolvesHostedWorkflowAndScopedFileServices()
     {
