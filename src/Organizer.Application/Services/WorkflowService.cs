@@ -6,24 +6,18 @@ using Organizer.Application.Configuration;
 
 namespace Organizer.Application.Services;
 
-public class WorkflowService : BackgroundService
+public class WorkflowService(
+    IIndexBuilder indexBuilder,
+    IFileCreatedDateUpdater fileCreatedDateUpdater,
+    ILogger<WorkflowService> logger,
+    IHostApplicationLifetime hostApplicationLifetime,
+    IOptions<OrganizerOptions> config) : BackgroundService
 {
-    private readonly IIndexBuilder indexBuilder;
-    private readonly IFileCreatedDateUpdater fileCreatedDateUpdater;
-    private readonly ILogger<WorkflowService> logger;
-    private readonly IHostApplicationLifetime hostApplicationLifetime;
-    private readonly IOptions<OrganizerOptions> config;
-
-    public WorkflowService(IIndexBuilder indexBuilder, IFileCreatedDateUpdater fileCreatedDateUpdater,
-        ILogger<WorkflowService> logger,
-        IHostApplicationLifetime hostApplicationLifetime, IOptions<OrganizerOptions> config)
-    {
-        this.indexBuilder = indexBuilder;
-        this.fileCreatedDateUpdater = fileCreatedDateUpdater;
-        this.logger = logger;
-        this.hostApplicationLifetime = hostApplicationLifetime;
-        this.config = config;
-    }
+    private readonly IIndexBuilder indexBuilder = indexBuilder;
+    private readonly IFileCreatedDateUpdater fileCreatedDateUpdater = fileCreatedDateUpdater;
+    private readonly ILogger<WorkflowService> logger = logger;
+    private readonly IHostApplicationLifetime hostApplicationLifetime = hostApplicationLifetime;
+    private readonly IOptions<OrganizerOptions> config = config;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

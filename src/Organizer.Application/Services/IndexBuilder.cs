@@ -10,7 +10,10 @@ public interface IIndexBuilder
     Task<(long Processed, long Indexed)> BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken);
 }
 
-public class IndexBuilder : IIndexBuilder
+public class IndexBuilder(
+    IServiceScopeFactory scopeFactory,
+    ILogger<IndexBuilder> logger,
+    IOptions<OrganizerOptions> options) : IIndexBuilder
 {
     private static readonly EnumerationOptions FileEnumerationOptions = new()
     {
@@ -18,17 +21,9 @@ public class IndexBuilder : IIndexBuilder
         IgnoreInaccessible = true
     };
 
-    private readonly IServiceScopeFactory scopeFactory;
-    private readonly ILogger<IndexBuilder> logger;
-    private readonly IOptions<OrganizerOptions> options;
-
-    public IndexBuilder(IServiceScopeFactory scopeFactory, ILogger<IndexBuilder> logger,
-        IOptions<OrganizerOptions> options)
-    {
-        this.scopeFactory = scopeFactory;
-        this.logger = logger;
-        this.options = options;
-    }
+    private readonly IServiceScopeFactory scopeFactory = scopeFactory;
+    private readonly ILogger<IndexBuilder> logger = logger;
+    private readonly IOptions<OrganizerOptions> options = options;
 
     public async Task<(long Processed, long Indexed)> BuildIndexAsync(string sourceDirectory,
         CancellationToken stoppingToken)

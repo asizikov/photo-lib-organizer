@@ -9,14 +9,9 @@ public interface IPhotoFileStore
     Task<Guid> CreateOrUpdateAsync(PhotoFile file, CancellationToken cancellationToken);
 }
 
-public class PhotoFileStore : IPhotoFileStore
+public class PhotoFileStore(ApplicationDbContext dbContext) : IPhotoFileStore
 {
-    private readonly ApplicationDbContext dbContext;
-
-    public PhotoFileStore(ApplicationDbContext dbContext)
-    {
-        this.dbContext = dbContext;
-    }
+    private readonly ApplicationDbContext dbContext = dbContext;
 
     public async Task<Guid> CreateOrUpdateAsync(PhotoFile file, CancellationToken cancellationToken)
     {

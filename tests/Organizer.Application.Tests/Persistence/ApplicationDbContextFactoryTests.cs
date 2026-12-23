@@ -17,7 +17,7 @@ public class ApplicationDbContextFactoryTests
         try
         {
             var factory = new ApplicationDbContextFactory();
-            var args = new[] { "--contentRoot", directory.FullName, "--environment", "Production" };
+            string[] args = ["--contentRoot", directory.FullName, "--environment", "Production"];
             Environment.SetEnvironmentVariable(envKey, null);
             using var fallback = factory.CreateDbContext(args);
             Assert.True(fallback.Database.IsSqlite());

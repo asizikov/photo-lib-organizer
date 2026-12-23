@@ -23,10 +23,9 @@ public partial class FileNameParser : IFileNameParser
     public DateTime? ExtractDateFromFileName(string fileName)
     {
         var fileNameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
-        var match = StandardDateRegex().Match(fileNameWithoutExtension);
-        if (match.Success)
+        if (StandardDateRegex().Match(fileNameWithoutExtension) is { Success: true } standardMatch)
         {
-            if (DateTime.TryParseExact(match.Value, "yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture,
+            if (DateTime.TryParseExact(standardMatch.Value, "yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var date))
             {
                 return date;
@@ -41,27 +40,27 @@ public partial class FileNameParser : IFileNameParser
                 return date;
             }
         }
-        else if ((match = WhatsAppRegex().Match(fileNameWithoutExtension)).Success)
+        else if (WhatsAppRegex().Match(fileNameWithoutExtension) is { Success: true } whatsAppMatch)
         {
-            var dateComponent = match.Groups[1].Value;
+            var dateComponent = whatsAppMatch.Groups[1].Value;
             if (DateTime.TryParseExact(dateComponent, "yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var date))
             {
                 return date;
             }
         }
-        else if ((match = InstaWeatherRegex().Match(fileNameWithoutExtension)).Success)
+        else if (InstaWeatherRegex().Match(fileNameWithoutExtension) is { Success: true } instaWeatherMatch)
         {
-            var dateComponent = match.Groups[2].Value;
+            var dateComponent = instaWeatherMatch.Groups[2].Value;
             if (DateTime.TryParseExact(dateComponent, "HH_mm_ss_dd-MM-yyyy", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var date))
             {
                 return date;
             }
         }
-        else if ((match = PhotoRegex().Match(fileNameWithoutExtension)).Success)
+        else if (PhotoRegex().Match(fileNameWithoutExtension) is { Success: true } photoMatch)
         {
-            var dateComponent = match.Groups[1].Value;
+            var dateComponent = photoMatch.Groups[1].Value;
             if (DateTime.TryParseExact(dateComponent, "yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var date))
             {
