@@ -23,10 +23,12 @@ public sealed class OrganizerCliTests : IDisposable
         var timestamps = GetTimestamps(photo1);
 
         var result = await RunAsync("index", first.FullName, second.FullName,
-            $"--{OrganizerOptions.Key}:DirectoriesToProcess:0={configured.FullName}");
+            $"--{OrganizerOptions.Key}:DirectoriesToProcess:0={configured.FullName}",
+            $"--{OrganizerOptions.Key}:WriteBatchSize=2");
 
         AssertSuccess(result);
         Assert.Contains("2 new, 0 updated", result.Output);
+        Assert.Contains("Indexing progress: 2 files processed", result.Output);
         Assert.Equal(timestamps, GetTimestamps(photo1));
 
         var before = DatabaseSnapshot();
@@ -36,10 +38,12 @@ public sealed class OrganizerCliTests : IDisposable
         Assert.Contains($"{new FileInfo(photo1).Length} bytes: {photo1}", duplicates.Output);
         Assert.Contains(photo2, duplicates.Output);
         Assert.DoesNotContain(ignored, duplicates.Output);
+        Assert.Matches(@"Duplicate search: 2 matching files in [\d.,]+ s", duplicates.Output);
         Assert.Equal(before, DatabaseSnapshot());
 
-        var fix = await RunAsync("fix-dates");
+        var fix = await RunAsync("fix-dates", $"--{OrganizerOptions.Key}:WriteBatchSize=2");
         AssertSuccess(fix);
+        Assert.Contains("File date updates progress: 2 files processed", fix.Output);
         Assert.Contains("updated 2 of 2", fix.Output);
         if (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows())
             Assert.Equal(new DateTime(2018, 5, 6, 7, 8, 9), File.GetCreationTime(photo1));
@@ -62,11 +66,11 @@ public sealed class OrganizerCliTests : IDisposable
         var indexed = await RunAsync("--dry-run", "index", photos.FullName);
         AssertSuccess(indexed);
         Assert.Contains("1 new, 1 updated, 0 unchanged (skipped), 1 pruned", indexed.Output);
-        var dates = await RunAsync("fix-dates", "--dry-run");
+        var dates = await RunAsync("fix-dates", "--dry-run", "--show-files");
         AssertSuccess(dates);
         Assert.Contains($"Would set {update} to 2018-05-06T07:08:09", dates.Output);
         Assert.DoesNotContain(added, dates.Output);
-        var combined = await RunAsync("--dry-run", $"--{OrganizerOptions.Key}:DirectoriesToProcess:0", photos.FullName);
+        var combined = await RunAsync("--dry-run", "--show-files", $"--{OrganizerOptions.Key}:DirectoriesToProcess:0", photos.FullName);
         AssertSuccess(combined);
         Assert.Contains($"Would set {added} to 2018-05-06T07:08:09", combined.Output);
         Assert.Contains($"Would set {update} to 2018-05-06T07:08:09", combined.Output);
@@ -81,12 +85,19 @@ public sealed class OrganizerCliTests : IDisposable
     {
         var photos = _temp.CreateSubdirectory("photos");
         var photo = WritePhoto(photos, "one.jpg");
+        WritePhoto(photos, "two.jpg");
+        WritePhoto(photos, "three.jpg");
         var before = GetTimestamps(photo);
-        var result = await RunAsync("--dry-run", $"--{OrganizerOptions.Key}:DirectoriesToProcess:0={photos.FullName}");
+        var result = await RunAsync("--dry-run", $"--{OrganizerOptions.Key}:DirectoriesToProcess:0={photos.FullName}",
+            $"--{OrganizerOptions.Key}:WriteBatchSize=2");
 
         AssertSuccess(result);
-        Assert.Contains("1 new", result.Output);
-        Assert.Contains($"Would set {photo} to 2018-05-06T07:08:09", result.Output);
+        Assert.Contains("Index preview progress: 2 files processed", result.Output);
+        Assert.Contains("File date preview progress: 2 files processed", result.Output);
+        Assert.Matches(@"Index preview: 3 new[^\r\n]+; 3 files in [\d.,]+ s", result.Output);
+        Assert.Matches(@"Would update 3 file creation dates\. File date preview elapsed: [\d.,]+ s", result.Output);
+        Assert.Matches(@"Total elapsed: [\d.,]+ s", result.Output);
+        Assert.DoesNotContain("Would set", result.Output);
         Assert.Empty(DatabaseSnapshot());
         Assert.Equal(before, GetTimestamps(photo));
     }

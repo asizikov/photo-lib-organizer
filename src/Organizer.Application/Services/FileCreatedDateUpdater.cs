@@ -13,7 +13,7 @@ namespace Organizer.Application.Services;
 public interface IFileCreatedDateUpdater
 {
     Task<long> UpdateFileCreatedDatesAsync(CancellationToken cancellationToken);
-    Task PreviewAsync(bool databaseExists, IReadOnlyDictionary<string, PhotoFile?>? changes, TextWriter output,
+    Task PreviewAsync(bool databaseExists, IReadOnlyDictionary<string, PhotoFile?>? changes, TextWriter output, bool showFiles,
         CancellationToken cancellationToken);
 }
 
@@ -31,9 +31,10 @@ public class FileCreatedDateUpdater(
     private static readonly Func<PhotoFile, bool> NeedsDateFixInMemory = NeedsDateFix.Compile();
 
     public async Task PreviewAsync(bool databaseExists, IReadOnlyDictionary<string, PhotoFile?>? changes,
-        TextWriter output, CancellationToken cancellationToken)
+        TextWriter output, bool showFiles, CancellationToken cancellationToken)
     {
-        var count = 0;
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new FileProcessingProgress(logger, "File date preview", options.Value.WriteBatchSize);
         if (databaseExists)
         {
             await using var scope = scopeFactory.CreateAsyncScope();
@@ -57,12 +58,13 @@ public class FileCreatedDateUpdater(
             }
         }
 
-        output.WriteLine($"Would update {count} file creation dates.");
+        output.WriteLine($"Would update {progress.Processed} file creation dates. File date preview elapsed: {stopwatch.Elapsed.TotalSeconds:F3} s");
 
         void Report(string path, DateTime date)
         {
-            output.WriteLine(FormattableString.Invariant($"Would set {path} to {date:O}"));
-            count++;
+            if (showFiles)
+                output.WriteLine(FormattableString.Invariant($"Would set {path} to {date:O}"));
+            progress.Advance();
         }
     }
 
@@ -73,7 +75,8 @@ public class FileCreatedDateUpdater(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var stopwatch = Stopwatch.StartNew();
-        var processed = 0L;
+        var batchSize = options.Value.WriteBatchSize;
+        var progress = new FileProcessingProgress(logger, "File date updates", batchSize);
         var updated = 0L;
         await using (var scope = scopeFactory.CreateAsyncScope())
         {
@@ -92,15 +95,27 @@ public class FileCreatedDateUpdater(
                         await writer.WriteAsync(file, fileToken);
                     }
 
-                    Interlocked.Increment(ref processed);
+                    else
+                    {
+                        progress.Advance();
+                    }
                 }),
-                async (batch, token) => Interlocked.Add(ref updated, await PersistFileCreatedAsync(batch, token)),
-                (file, ex) => logger.LogError(ex, "Failed to persist created date for file {FilePath}, skipping", file.FilePath),
-                options.Value.WriteBatchSize,
+                async (batch, token) =>
+                {
+                    updated += await PersistFileCreatedAsync(batch, token);
+                    progress.Advance(batch.Count);
+                },
+                (file, ex) =>
+                {
+                    logger.LogError(ex, "Failed to persist created date for file {FilePath}, skipping", file.FilePath);
+                    progress.Advance();
+                },
+                batchSize,
                 cancellationToken);
         }
 
         var elapsed = stopwatch.Elapsed.TotalSeconds;
+        var processed = progress.Processed;
         logger.LogInformation("File date updates: updated {Updated} of {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
             updated, processed, elapsed, elapsed > 0 ? processed / elapsed : 0);
         return processed - updated;

@@ -20,11 +20,13 @@ public sealed class IndexBuilderTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     [Fact]
-    public async Task BuildIndexAsync_ScansSubdirectoriesAndContinuesWhenAFileFails()
+    public async Task BuildIndexAsync_ScansOnlySupportedPhotosAndContinuesWhenAFileFails()
     {
         var failing = CreateFile("a.jpg");
         var nested = CreateFile(Path.Combine("sub", "b.jpg"));
-        var deeplyNested = CreateFile(Path.Combine("sub", "deeper", "c.txt"));
+        var deeplyNested = CreateFile(Path.Combine("sub", "deeper", "c.JPEG"));
+        CreateFile(Path.Combine("sub", "thumbnail.ithmb"));
+        CreateFile("no-extension");
 
         var processed = new ConcurrentBag<string>();
         var disposedScopes = 0;

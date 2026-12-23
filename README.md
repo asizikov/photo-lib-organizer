@@ -39,13 +39,15 @@ dotnet run -- fix-dates
 
 `index [dirs...]` only updates the index. If you supply directories, they replace the configured list for that run. `fix-dates` uses the dates already stored in the index.
 
+Indexing scans `.jpg`, `.jpeg`, `.heic`, and `.png` files (case-insensitive). It skips other extensions before reading file contents. Rerun `index` to remove previously indexed unsupported files from scanned directories; this removes only index entries, not the files.
+
 Without a command, the organizer indexes the configured directories and then fixes dates. Use double underscores for environment variables and a zero-based index for each directory:
 
 ```sh
 AppConfiguration__OrganizerConfiguration__DirectoriesToProcess__0=/path/to/test-photos dotnet run
 ```
 
-`--dry-run` works before or after a command. Index previews report new, updated and pruned counts without creating or updating the database. Date previews list each path and its target creation date. With no command, `--dry-run` previews date fixes against the would-be index, including newly discovered files. `duplicates` always leaves the index and photos unchanged; `--html` cannot be combined with `--dry-run` because it writes a report file.
+`--dry-run` works before or after a command. Index previews report new, updated and pruned counts without creating or updating the database. Date previews report the number of proposed fixes; add `--show-files` to list paths and target dates. With no command, `--dry-run` previews date fixes against the would-be index, including newly discovered files. `duplicates` always leaves the index and photos unchanged; `--html` cannot be combined with `--dry-run` because it writes a report file.
 
 Help exits successfully without opening the index. Invalid commands, invalid input, and processing failures return a nonzero exit code; recoverable per-file failures do not stop other files from being processed.
 
@@ -60,6 +62,8 @@ DOTNET_ENVIRONMENT=Development dotnet run
 `AppConfiguration:OrganizerConfiguration:MaxDegreeOfParallelism` sets the maximum number of files processed concurrently in either phase. It defaults to `10` and must be positive. Compare the elapsed time and files/sec logged for each phase to tune it for your storage. Throughput counts all attempted files, including those skipped after an error.
 
 Database writes in both phases go through a single writer in batches of `AppConfiguration:OrganizerConfiguration:WriteBatchSize` rows (default `500`, must be positive), each batch in its own transaction. If a batch fails, it is retried row by row so only the failing file is skipped. A cancelled run (Ctrl+C) never leaves a partially written batch: batches already committed are kept and the next run continues from there.
+
+The CLI reports elapsed time and file counts for each completed phase and total elapsed time for the run. Progress is logged in increments of roughly `WriteBatchSize` processed files, including during dry runs.
 
 Reruns are incremental. A file whose path, size and last-write time (UTC) match its index entry is skipped without reading EXIF or hashing; anything else is re-indexed. Entries created before last-write times were stored are re-indexed once. After a directory is fully scanned, entries for files that no longer exist under it are removed. A configured directory that is missing or unreadable is skipped with a warning and its entries are kept, as are entries under unreadable subdirectories and files that failed to index. Each run logs new, updated, unchanged, pruned and failed counts.
 

@@ -1,5 +1,4 @@
-﻿using System.Collections.Frozen;
-using System.Buffers;
+﻿using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using MetadataExtractor;
@@ -17,9 +16,6 @@ public class FileDataExtractorService(
     IConfiguration? configuration)
     : IFileDataExtractorService
 {
-    private static readonly FrozenSet<string> KnownPhotoExtensions =
-        new[] { ".jpg", ".jpeg", ".heic", ".png" }.ToFrozenSet(StringComparer.Ordinal);
-
     private const int DefaultBufferLimit = 64 * 1024 * 1024;
 
     private readonly IFileNameParser fileNameParser = fileNameParser;
@@ -44,7 +40,7 @@ public class FileDataExtractorService(
             FileCreated = fileInfo.CreationTime,
         };
 
-        var isPhoto = KnownPhotoExtensions.Contains(fileInfo.Extension.ToLower());
+        var isPhoto = PhotoFileExtensions.IsSupported(photoFileEntity.FileExtension);
         if (isPhoto && bufferLimit > 0 && photoFileEntity.FileSize <= bufferLimit)
         {
             await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -125,7 +121,7 @@ public class FileDataExtractorService(
         photoFileEntity.PhotoTaken ??= fileNameParser.ExtractDateFromFileName(fileInfo.Name);
         if (photoFileEntity.PhotoTaken is null)
         {
-            logger.LogWarning("failed to extract date from file {FilePath}", photoFileEntity.FilePath);
+            logger.LogDebug("failed to extract date from file {FilePath}", photoFileEntity.FilePath);
         }
     }
 

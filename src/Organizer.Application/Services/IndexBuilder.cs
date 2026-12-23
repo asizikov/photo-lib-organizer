@@ -79,8 +79,10 @@ public class IndexBuilder(
         }
 
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
-        var files = roots.SelectMany(root => EnumerateFiles(root, seenPaths, unreadableDirectories));
+        var files = roots.SelectMany(root => EnumeratePhotos(root, seenPaths, unreadableDirectories, stoppingToken));
         var counts = new long[Enum.GetValues<IndexOutcome>().Length];
+        var batchSize = options.Value.WriteBatchSize;
+        var progress = new FileProcessingProgress(logger, dryRun ? "Index preview" : "Indexing", batchSize);
 
         await BatchPipeline.RunAsync<PhotoFileWrite>(
             (writer, token) => Parallel.ForEachAsync(files, new ParallelOptions
@@ -94,6 +96,7 @@ public class IndexBuilder(
                 if (result.File is null)
                 {
                     Interlocked.Increment(ref counts[(int)result.Outcome]);
+                    progress.Advance();
                 }
                 else
                 {
@@ -114,13 +117,15 @@ public class IndexBuilder(
                     if (changes is not null)
                         changes[write.File.FilePath] = write.File;
                 }
+                progress.Advance(batch.Count);
             },
             (write, ex) =>
             {
                 logger.LogError(ex, "Failed to save index entry for file {FilePath}, skipping", write.File.FilePath);
                 Interlocked.Increment(ref counts[(int)IndexOutcome.Failed]);
+                progress.Advance();
             },
-            options.Value.WriteBatchSize,
+            batchSize,
             stoppingToken);
 
         var stale = FindStaleEntries(roots, index, seenPaths, unreadableDirectories);
@@ -141,13 +146,14 @@ public class IndexBuilder(
 
     // Parallel.ForEachAsync pulls from the source enumerator under a lock, so the collections are written serially.
     // A file under overlapping roots is yielded once.
-    private IEnumerable<string> EnumerateFiles(string root, HashSet<string> seenPaths,
-        List<string> unreadableDirectories)
+    private IEnumerable<string> EnumeratePhotos(string root, HashSet<string> seenPaths,
+        List<string> unreadableDirectories, CancellationToken cancellationToken)
     {
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.TryPop(out var directory))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string[] filesInDirectory;
             string[] subdirectories;
             try
@@ -173,7 +179,7 @@ public class IndexBuilder(
 
             foreach (var file in filesInDirectory)
             {
-                if (seenPaths.Add(file))
+                if (PhotoFileExtensions.IsSupported(Path.GetExtension(file)) && seenPaths.Add(file))
                 {
                     yield return file;
                 }

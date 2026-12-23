@@ -19,6 +19,7 @@ internal static class OrganizerCli
     public static Task<int> RunAsync(string[] args)
     {
         var dryRun = new Option<bool>("--dry-run") { Recursive = true, Description = "Preview without making changes." };
+        var showFiles = new Option<bool>("--show-files") { Recursive = true, Description = "List individual proposed date changes during a dry run." };
         var directories = new Argument<string[]>("dirs")
         {
             Arity = ArgumentArity.ZeroOrMore,
@@ -37,18 +38,33 @@ internal static class OrganizerCli
         index.Arguments.Add(directories);
         duplicates.Options.Add(html);
         root.Options.Add(dryRun);
+        root.Options.Add(showFiles);
         root.Subcommands.Add(index);
         root.Subcommands.Add(dates);
         root.Subcommands.Add(duplicates);
 
         var (commandArgs, configurationArgs) = SplitArguments(args);
-        root.SetAction((result, token) => ExecuteAsync(Operation.All, result.GetValue(dryRun), [], configurationArgs, token));
-        index.SetAction((result, token) => ExecuteAsync(Operation.Index, result.GetValue(dryRun),
+        root.SetAction((result, token) => RunTimedAsync(Operation.All, result.GetValue(dryRun), result.GetValue(showFiles), [], configurationArgs, token));
+        index.SetAction((result, token) => RunTimedAsync(Operation.Index, result.GetValue(dryRun), false,
             result.GetValue(directories) ?? [], configurationArgs, token));
-        dates.SetAction((result, token) => ExecuteAsync(Operation.FixDates, result.GetValue(dryRun), [], configurationArgs, token));
-        duplicates.SetAction((result, token) => ExecuteAsync(Operation.Duplicates, result.GetValue(dryRun), [],
+        dates.SetAction((result, token) => RunTimedAsync(Operation.FixDates, result.GetValue(dryRun), result.GetValue(showFiles), [], configurationArgs, token));
+        duplicates.SetAction((result, token) => RunTimedAsync(Operation.Duplicates, result.GetValue(dryRun), false, [],
             configurationArgs, token, result.GetValue(html)));
         return root.Parse(commandArgs).InvokeAsync();
+    }
+
+    private static async Task<int> RunTimedAsync(Operation operation, bool dryRun, bool showFiles, string[] directories,
+        string[] configurationArgs, CancellationToken cancellationToken, string? htmlPath = null)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            return await ExecuteAsync(operation, dryRun, showFiles, directories, configurationArgs, cancellationToken, htmlPath);
+        }
+        finally
+        {
+            Console.WriteLine($"Total elapsed: {stopwatch.Elapsed.TotalSeconds:F3} s");
+        }
     }
 
     private static (string[] Command, string[] Configuration) SplitArguments(string[] args)
@@ -90,8 +106,8 @@ internal static class OrganizerCli
         return (command.ToArray(), configuration.ToArray());
     }
 
-    private static async Task<int> ExecuteAsync(Operation operation, bool dryRun, string[] directories,
-        string[] configurationArgs, CancellationToken cancellationToken, string? htmlPath = null)
+    private static async Task<int> ExecuteAsync(Operation operation, bool dryRun, bool showFiles, string[] directories,
+        string[] configurationArgs, CancellationToken cancellationToken, string? htmlPath)
     {
         if (dryRun && htmlPath is not null)
             throw new ArgumentException("--html cannot be combined with --dry-run.");
@@ -121,7 +137,7 @@ internal static class OrganizerCli
         {
             var updater = services.GetRequiredService<IFileCreatedDateUpdater>();
             if (dryRun)
-                await updater.PreviewAsync(readOnly!.Exists, changes, Console.Out, cancellationToken);
+                await updater.PreviewAsync(readOnly!.Exists, changes, Console.Out, showFiles, cancellationToken);
             else
                 failed |= await updater.UpdateFileCreatedDatesAsync(cancellationToken) != 0;
         }
@@ -130,11 +146,12 @@ internal static class OrganizerCli
         {
             if (htmlPath is not null)
             {
-                var outputPath = await WriteDuplicatesAsync(services, readOnly!, htmlPath, cancellationToken);
+                var outputPath = await WriteDuplicatesAsync(services, readOnly!, htmlPath, options.WriteBatchSize,
+                    cancellationToken);
                 Console.WriteLine($"Wrote duplicates report to {outputPath}");
                 return 0;
             }
-            await ListDuplicatesAsync(services, cancellationToken);
+            await ListDuplicatesAsync(services, options.WriteBatchSize, cancellationToken);
         }
 
         readOnly?.VerifyUnchanged();
@@ -153,7 +170,7 @@ internal static class OrganizerCli
         var elapsed = stopwatch.Elapsed.TotalSeconds;
         if (dryRun)
         {
-            Console.WriteLine($"Index preview: {result.New} new, {result.Updated} updated, {result.Unchanged} unchanged (skipped), {result.Pruned} pruned, {result.Failed} failed");
+            Console.WriteLine($"Index preview: {result.New} new, {result.Updated} updated, {result.Unchanged} unchanged (skipped), {result.Pruned} pruned, {result.Failed} failed; {result.Processed} files in {elapsed:F3} s");
         }
         else
         {
@@ -165,8 +182,11 @@ internal static class OrganizerCli
         return result.UnreadableDirectories != 0 || result.Failed != 0;
     }
 
-    private static async Task ListDuplicatesAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task ListDuplicatesAsync(IServiceProvider services, int batchSize, CancellationToken cancellationToken)
     {
+        var stopwatch = Stopwatch.StartNew();
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(OrganizerCli));
+        var progress = new FileProcessingProgress(logger, "Duplicate search", batchSize);
         await using var scope = services.CreateAsyncScope();
         var finder = scope.ServiceProvider.GetRequiredService<DuplicateFinder>();
         string? previousHash = null;
@@ -180,15 +200,18 @@ internal static class OrganizerCli
 
             var size = file.Size is long bytes ? $"{bytes} bytes" : "unknown size";
             Console.WriteLine($"  {size}: {file.Path}");
+            progress.Advance();
         }
 
         if (previousHash is null)
             Console.WriteLine("No duplicates found.");
+        Console.WriteLine($"Duplicate search: {progress.Processed} matching files in {stopwatch.Elapsed.TotalSeconds:F3} s");
     }
 
     private static async Task<string> WriteDuplicatesAsync(IServiceProvider services, ReadOnlyIndex index,
-        string htmlPath, CancellationToken cancellationToken)
+        string htmlPath, int batchSize, CancellationToken cancellationToken)
     {
+        var stopwatch = Stopwatch.StartNew();
         var outputPath = Path.GetFullPath(htmlPath);
         var fileName = Path.GetFileName(outputPath).TrimEnd(' ', '.');
         if (fileName.Length == 0)
@@ -205,11 +228,16 @@ internal static class OrganizerCli
             throw new IOException($"The HTML report destination is a directory: {outputPath}");
 
         var files = new List<DuplicateFile>();
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(OrganizerCli));
+        var progress = new FileProcessingProgress(logger, "Duplicate search", batchSize);
         await using (var scope = services.CreateAsyncScope())
         {
             var finder = scope.ServiceProvider.GetRequiredService<DuplicateFinder>();
             await foreach (var file in finder.FindAsync().WithCancellation(cancellationToken))
+            {
                 files.Add(file);
+                progress.Advance();
+            }
         }
 
         var directory = Path.GetDirectoryName(outputPath) ?? throw new ArgumentException("Specify an HTML report file path.");
@@ -238,6 +266,7 @@ internal static class OrganizerCli
                 File.Delete(stagedPath);
         }
 
+        Console.WriteLine($"Duplicate report: {files.Count} matching files in {stopwatch.Elapsed.TotalSeconds:F3} s");
         return outputPath;
     }
 }
