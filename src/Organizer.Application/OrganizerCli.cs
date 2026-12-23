@@ -28,7 +28,14 @@ internal static class OrganizerCli
         var index = new Command("index", "Update the photo index incrementally.");
         var dates = new Command("fix-dates", "Set creation dates to the indexed photo dates.");
         var duplicates = new Command("duplicates", "List photos with matching content hashes.");
+        var html = new Option<string?>("--html")
+        {
+            Arity = ArgumentArity.ExactlyOne,
+            HelpName = "path",
+            Description = "Write a self-contained HTML report to a new file."
+        };
         index.Arguments.Add(directories);
+        duplicates.Options.Add(html);
         root.Options.Add(dryRun);
         root.Subcommands.Add(index);
         root.Subcommands.Add(dates);
@@ -39,7 +46,8 @@ internal static class OrganizerCli
         index.SetAction((result, token) => ExecuteAsync(Operation.Index, result.GetValue(dryRun),
             result.GetValue(directories) ?? [], configurationArgs, token));
         dates.SetAction((result, token) => ExecuteAsync(Operation.FixDates, result.GetValue(dryRun), [], configurationArgs, token));
-        duplicates.SetAction((result, token) => ExecuteAsync(Operation.Duplicates, result.GetValue(dryRun), [], configurationArgs, token));
+        duplicates.SetAction((result, token) => ExecuteAsync(Operation.Duplicates, result.GetValue(dryRun), [],
+            configurationArgs, token, result.GetValue(html)));
         return root.Parse(commandArgs).InvokeAsync();
     }
 
@@ -83,8 +91,11 @@ internal static class OrganizerCli
     }
 
     private static async Task<int> ExecuteAsync(Operation operation, bool dryRun, string[] directories,
-        string[] configurationArgs, CancellationToken cancellationToken)
+        string[] configurationArgs, CancellationToken cancellationToken, string? htmlPath = null)
     {
+        if (dryRun && htmlPath is not null)
+            throw new ArgumentException("--html cannot be combined with --dry-run.");
+
         var builder = Host.CreateApplicationBuilder(configurationArgs);
         var connectionString = SqliteDatabase.GetConnectionString(builder.Configuration);
         var readOnly = dryRun || operation == Operation.Duplicates ? new ReadOnlyIndex(connectionString) : null;
@@ -116,7 +127,15 @@ internal static class OrganizerCli
         }
 
         if (operation == Operation.Duplicates)
+        {
+            if (htmlPath is not null)
+            {
+                var outputPath = await WriteDuplicatesAsync(services, readOnly!, htmlPath, cancellationToken);
+                Console.WriteLine($"Wrote duplicates report to {outputPath}");
+                return 0;
+            }
             await ListDuplicatesAsync(services, cancellationToken);
+        }
 
         readOnly?.VerifyUnchanged();
         return failed ? 1 : 0;
@@ -165,5 +184,54 @@ internal static class OrganizerCli
 
         if (previousHash is null)
             Console.WriteLine("No duplicates found.");
+    }
+
+    private static async Task<string> WriteDuplicatesAsync(IServiceProvider services, ReadOnlyIndex index,
+        string htmlPath, CancellationToken cancellationToken)
+    {
+        var outputPath = Path.GetFullPath(htmlPath);
+        var fileName = Path.GetFileName(outputPath).TrimEnd(' ', '.');
+        if (fileName.Length == 0)
+            throw new ArgumentException("Specify an HTML report file path.");
+        if (fileName.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith("-journal", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("The HTML report cannot use a SQLite sidecar filename.");
+        }
+        if (Path.Exists(outputPath))
+            throw new IOException($"The HTML report destination already exists: {outputPath}");
+
+        var files = new List<DuplicateFile>();
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var finder = scope.ServiceProvider.GetRequiredService<DuplicateFinder>();
+            await foreach (var file in finder.FindAsync().WithCancellation(cancellationToken))
+                files.Add(file);
+        }
+
+        var directory = Path.GetDirectoryName(outputPath) ?? throw new ArgumentException("Specify an HTML report file path.");
+        var stagedPath = Path.Combine(directory, $".duplicates-{Guid.NewGuid():N}.tmp");
+        var stream = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+        var published = false;
+        try
+        {
+            await using (stream)
+            {
+                await using var writer = new StreamWriter(stream, leaveOpen: true);
+                await DuplicateHtmlReport.WriteAsync(writer, files, cancellationToken);
+            }
+            index.VerifyUnchanged();
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(stagedPath, outputPath);
+            published = true;
+        }
+        finally
+        {
+            if (!published)
+                File.Delete(stagedPath);
+        }
+
+        return outputPath;
     }
 }
