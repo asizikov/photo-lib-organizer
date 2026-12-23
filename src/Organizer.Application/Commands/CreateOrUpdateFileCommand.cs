@@ -5,5 +5,5 @@ namespace Organizer.Application.Commands;
 
 public class CreateOrUpdateFileCommand : IRequest<Guid>
 {
-    public PhotoFile File { get; set; }
+    public required PhotoFile File { get; set; }
 }

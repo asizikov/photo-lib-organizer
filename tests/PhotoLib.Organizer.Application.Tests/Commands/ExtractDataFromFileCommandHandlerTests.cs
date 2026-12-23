@@ -4,7 +4,6 @@ using Moq;
 using Organizer.Application.Commands;
 using Organizer.Application.Services;
 using Organizer.Domain.Entities;
-using Organizer.Infrastructure.Persistence;
 
 namespace PhotoLib.Organizer.Application.Tests.Commands;
 
@@ -20,10 +19,8 @@ public class ExtractDataFromFileCommandHandlerTests
         _fileDataExtractorService = new Mock<IFileDataExtractorService>();
         _mediator = new Mock<IMediator>();
         _logger = new Mock<ILogger<ExtractDataFromFileCommandHandler>>();
-        // dbContext parameter was removed; if still required, add Mock<IApplicationDbContext>
         _sut = new ExtractDataFromFileCommandHandler(
             _fileDataExtractorService.Object,
-            new Mock<IApplicationDbContext>().Object,
             _logger.Object,
             _mediator.Object);
     }
