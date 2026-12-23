@@ -10,8 +10,8 @@ There are a few things that it does at the moment:
 
 ## Prerequisites
 
-- A .NET SDK that can build `net10.0` (.NET 10 or later). Running the app or tests normally requires the .NET 10 runtime (`Microsoft.NETCore.App` 10.0.x), which is included in the .NET 10 SDK. A newer SDK can build the solution but does not provide the .NET 10 runtime.
-- No database server is required. The optional dev container provides the .NET 10 SDK.
+- The .NET 11 SDK (11.0.100 or a later 11.0 feature band, as pinned in `global.json`). It includes the .NET 11 runtime needed to run the app and tests.
+- No database server is required. The optional dev container provides the .NET 11 SDK.
 
 ## Build and run
 
@@ -35,7 +35,7 @@ Use double underscores for environment variables and a zero-based index for each
 AppConfiguration__OrganizerConfiguration__DirectoriesToProcess__0=/path/to/test-photos dotnet run
 ```
 
-By default, the app creates `photolib-organizer.db` next to the application binary (typically `bin/Debug/net10.0` for `dotnet run`). Use a writable, persistent directory outside the build output if you want to keep the index when cleaning or redeploying the app. Override it via `ConnectionStrings__PhotolibOrganizerDb` or `--ConnectionStrings:PhotolibOrganizerDb`; relative override paths resolve from the working directory. Use a local file backed by a filesystem that supports SQLite WAL. The default busy timeout is 30 seconds and can be overridden with `Default Timeout` in the connection string. For a persistent local override, use user secrets:
+By default, the app creates `photolib-organizer.db` next to the application binary (typically `bin/Debug/net11.0` for `dotnet run`). Use a writable, persistent directory outside the build output if you want to keep the index when cleaning or redeploying the app. Override it via `ConnectionStrings__PhotolibOrganizerDb` or `--ConnectionStrings:PhotolibOrganizerDb`; relative override paths resolve from the working directory. Use a local file backed by a filesystem that supports SQLite WAL. The default busy timeout is 30 seconds and can be overridden with `Default Timeout` in the connection string. For a persistent local override, use user secrets:
 
 ```sh
 dotnet user-secrets set "ConnectionStrings:PhotolibOrganizerDb" "Data Source=/path/to/photo-index.db"
@@ -47,13 +47,7 @@ DOTNET_ENVIRONMENT=Development dotnet run
 
 ## Test
 
-From the repository root, run `dotnet test`. The integration test uses synthetic photos and a temporary SQLite file with no external services. If you only have a newer runtime installed, opt in to major runtime roll-forward for that invocation:
-
-```sh
-DOTNET_ROLL_FORWARD=Major dotnet test
-```
-
-Use the same prefix with `dotnet run` for the console app if needed.
+From the repository root, run `dotnet test`. The integration test uses synthetic photos and a temporary SQLite file with no external services.
 
 ## EF Core migrations
 
@@ -127,7 +121,7 @@ flowchart TD
 
 ## Tech stack
 
-* .NET 10
+* .NET 11
 * SQLite
 
 ## Plans
