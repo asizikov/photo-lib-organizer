@@ -7,16 +7,13 @@ namespace Organizer.Application.Tests.Services;
 
 public class PhotoFileIndexerTests
 {
-    private readonly Mock<IFileDataExtractorService> _fileDataExtractorService;
-    private readonly Mock<IPhotoFileStore> _store;
-    private readonly Mock<ILogger<PhotoFileIndexer>> _logger;
+    private readonly Mock<IFileDataExtractorService> _fileDataExtractorService = new();
+    private readonly Mock<IPhotoFileStore> _store = new();
+    private readonly Mock<ILogger<PhotoFileIndexer>> _logger = new();
     private readonly PhotoFileIndexer _sut;
 
     public PhotoFileIndexerTests()
     {
-        _fileDataExtractorService = new Mock<IFileDataExtractorService>();
-        _store = new Mock<IPhotoFileStore>();
-        _logger = new Mock<ILogger<PhotoFileIndexer>>();
         _sut = new PhotoFileIndexer(
             _fileDataExtractorService.Object,
             _logger.Object,

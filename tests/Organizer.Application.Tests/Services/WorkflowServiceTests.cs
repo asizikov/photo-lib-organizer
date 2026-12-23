@@ -9,18 +9,10 @@ namespace Organizer.Application.Tests.Services;
 
 public class WorkflowServiceTests
 {
-    private readonly Mock<IIndexBuilder> _indexBuilder;
-    private readonly Mock<IFileCreatedDateUpdater> _dateUpdater;
-    private readonly Mock<ILogger<WorkflowService>> _logger;
-    private readonly Mock<IHostApplicationLifetime> _hostApplicationLifetime;
-
-    public WorkflowServiceTests()
-    {
-        _indexBuilder = new Mock<IIndexBuilder>();
-        _dateUpdater = new Mock<IFileCreatedDateUpdater>();
-        _logger = new Mock<ILogger<WorkflowService>>();
-        _hostApplicationLifetime = new Mock<IHostApplicationLifetime>();
-    }
+    private readonly Mock<IIndexBuilder> _indexBuilder = new();
+    private readonly Mock<IFileCreatedDateUpdater> _dateUpdater = new();
+    private readonly Mock<ILogger<WorkflowService>> _logger = new();
+    private readonly Mock<IHostApplicationLifetime> _hostApplicationLifetime = new();
 
     private WorkflowService CreateService(string[] directories)
     {
@@ -36,8 +28,7 @@ public class WorkflowServiceTests
     public async Task ExecuteAsync_BuildsIndexForEachDirectory()
     {
         // Arrange
-        var dirs = new[] { "/photos/dir1", "/photos/dir2" };
-        using var service = CreateService(dirs);
+        using var service = CreateService(["/photos/dir1", "/photos/dir2"]);
 
         _indexBuilder
             .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -65,7 +56,7 @@ public class WorkflowServiceTests
     public async Task ExecuteAsync_UpdatesFileCreatedDates()
     {
         // Arrange
-        using var service = CreateService(new[] { "/photos/dir1" });
+        using var service = CreateService(["/photos/dir1"]);
 
         _indexBuilder
             .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -90,7 +81,7 @@ public class WorkflowServiceTests
     public async Task ExecuteAsync_StopsApplicationAfterCompletion()
     {
         // Arrange
-        using var service = CreateService(Array.Empty<string>());
+        using var service = CreateService([]);
 
         _dateUpdater
             .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
@@ -110,7 +101,7 @@ public class WorkflowServiceTests
     public async Task ExecuteAsync_WithNoDirectories_StillUpdatesFileCreatedDatesAndStops()
     {
         // Arrange
-        using var service = CreateService(Array.Empty<string>());
+        using var service = CreateService([]);
 
         _dateUpdater
             .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))

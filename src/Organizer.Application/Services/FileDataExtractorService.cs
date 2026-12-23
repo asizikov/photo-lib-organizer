@@ -8,19 +8,14 @@ using Organizer.Domain.Entities;
 
 namespace Organizer.Application.Services;
 
-public class FileDataExtractorService : IFileDataExtractorService
+public class FileDataExtractorService(IFileNameParser fileNameParser, ILogger<FileDataExtractorService> logger)
+    : IFileDataExtractorService
 {
     private static readonly FrozenSet<string> KnownPhotoExtensions =
         new[] { ".jpg", ".jpeg", ".heic", ".png" }.ToFrozenSet(StringComparer.Ordinal);
 
-    private readonly IFileNameParser fileNameParser;
-    private readonly ILogger<FileDataExtractorService> logger;
-
-    public FileDataExtractorService(IFileNameParser fileNameParser, ILogger<FileDataExtractorService> logger)
-    {
-        this.fileNameParser = fileNameParser;
-        this.logger = logger;
-    }
+    private readonly IFileNameParser fileNameParser = fileNameParser;
+    private readonly ILogger<FileDataExtractorService> logger = logger;
 
     public async Task<PhotoFile> ExtractFileDataAsync(string filePath, CancellationToken cancellationToken)
     {
@@ -69,23 +64,15 @@ public class FileDataExtractorService : IFileDataExtractorService
             }
         }
 
+        photoFileEntity.PhotoTaken ??= fileNameParser.ExtractDateFromFileName(fileInfo.Name);
         if (photoFileEntity.PhotoTaken is null)
         {
-            photoFileEntity.PhotoTaken = TryExtractDataFromFileName(fileInfo.Name);
-            if (photoFileEntity.PhotoTaken is null)
-            {
-                logger.LogWarning("failed to extract date from file {FilePath}", filePath);
-            }
+            logger.LogWarning("failed to extract date from file {FilePath}", filePath);
         }
 
         photoFileEntity.Hash = await CalculateFileHashAsync(fileInfo, cancellationToken);
 
         return photoFileEntity;
-    }
-
-    private DateTime? TryExtractDataFromFileName(string fileInfoName)
-    {
-        return fileNameParser.ExtractDateFromFileName(fileInfoName);
     }
 
     private async Task<string?> CalculateFileHashAsync(FileInfo fileInfo, CancellationToken cancellationToken)

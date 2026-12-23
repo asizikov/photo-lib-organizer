@@ -13,20 +13,15 @@ public interface IFileCreatedDateUpdater
     Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken);
 }
 
-public class FileCreatedDateUpdater : IFileCreatedDateUpdater
+public class FileCreatedDateUpdater(
+    IServiceScopeFactory scopeFactory,
+    ILogger<FileCreatedDateUpdater> logger,
+    IOptions<OrganizerOptions> options) : IFileCreatedDateUpdater
 {
-    private readonly IServiceScopeFactory scopeFactory;
-    private readonly ILogger<FileCreatedDateUpdater> logger;
-    private readonly IOptions<OrganizerOptions> options;
+    private readonly IServiceScopeFactory scopeFactory = scopeFactory;
+    private readonly ILogger<FileCreatedDateUpdater> logger = logger;
+    private readonly IOptions<OrganizerOptions> options = options;
 
-    public FileCreatedDateUpdater(IServiceScopeFactory scopeFactory,
-        ILogger<FileCreatedDateUpdater> logger, IOptions<OrganizerOptions> options)
-    {
-        this.scopeFactory = scopeFactory;
-        this.logger = logger;
-        this.options = options;
-    }
-    
     public async Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
