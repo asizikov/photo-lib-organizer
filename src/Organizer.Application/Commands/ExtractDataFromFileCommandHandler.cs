@@ -20,15 +20,18 @@ public class ExtractDataFromFileCommandHandler : IRequestHandler<ExtractDataFrom
 
     public async Task<Guid> Handle(ExtractDataFromFileCommand request, CancellationToken cancellationToken)
     {
-        var file = await fileDataExtractorService.ExtractFileDataAsync(request.FilePath, cancellationToken);
         try
         {
-            var id = await mediator.Send(new CreateOrUpdateFileCommand { File = file} , cancellationToken);
-            return id;
+            var file = await fileDataExtractorService.ExtractFileDataAsync(request.FilePath, cancellationToken);
+            return await mediator.Send(new CreateOrUpdateFileCommand { File = file }, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            logger.LogError(ex,"Error while saving file to database");
+            logger.LogError(ex, "Failed to index file {FilePath}, skipping", request.FilePath);
         }
 
         return Guid.Empty;

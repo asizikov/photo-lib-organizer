@@ -1,6 +1,7 @@
 ﻿using System.Threading.Channels;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Organizer.Infrastructure.Persistence;
 
@@ -8,15 +9,14 @@ namespace Organizer.Application.Commands;
 
 public class UpdateFileCreatedDatesCommandHandler : IRequestHandler<UpdateFileCreatedDatesCommand>
 {
-    private readonly IMediator mediator;
+    private readonly IServiceScopeFactory scopeFactory;
     private readonly ILogger<UpdateFileCreatedDatesCommandHandler> logger;
-    private readonly IApplicationDbContext context;
 
-    public UpdateFileCreatedDatesCommandHandler(IMediator mediator, ILogger<UpdateFileCreatedDatesCommandHandler> logger, IApplicationDbContext context)
+    public UpdateFileCreatedDatesCommandHandler(IServiceScopeFactory scopeFactory,
+        ILogger<UpdateFileCreatedDatesCommandHandler> logger)
     {
-        this.mediator = mediator;
+        this.scopeFactory = scopeFactory;
         this.logger = logger;
-        this.context = context;
     }
     
     public async Task Handle(UpdateFileCreatedDatesCommand request, CancellationToken cancellationToken)
@@ -39,21 +39,29 @@ public class UpdateFileCreatedDatesCommandHandler : IRequestHandler<UpdateFileCr
     {
         logger.LogInformation("ProducerTasks started");
 
-        await foreach (var file in  context.PhotoFiles
-                           .AsNoTracking()
-                           .Where(x => x.PhotoTaken != x.FileCreated && x.PhotoTaken != null)
-                           .AsAsyncEnumerable().WithCancellation(stoppingToken))
+        try
         {
-            if (stoppingToken.IsCancellationRequested)
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+
+            await foreach (var file in context.PhotoFiles
+                               .AsNoTracking()
+                               .Where(x => x.PhotoTaken != x.FileCreated && x.PhotoTaken != null)
+                               .AsAsyncEnumerable().WithCancellation(stoppingToken))
             {
-                logger.LogInformation("CancellationRequested");
-                break;
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogInformation("CancellationRequested");
+                    break;
+                }
+
+                await writer.WriteAsync(new FileData(file.Id, file.FilePath, file.PhotoTaken!.Value), stoppingToken);
             }
-
-            await writer.WriteAsync(new FileData(file.FilePath, file.PhotoTaken!.Value), stoppingToken);
         }
-
-        writer.Complete();
+        finally
+        {
+            writer.TryComplete();
+        }
     }
 
     private IEnumerable<Task> InitConsumerTasks(Channel<FileData> channel, CancellationToken stoppingToken)
@@ -79,15 +87,44 @@ public class UpdateFileCreatedDatesCommandHandler : IRequestHandler<UpdateFileCr
                     break;
                 }
 
-                if (channel.Reader.TryRead(out var fileData))
+                if (channel.Reader.TryRead(out var fileData) && await UpdateFileAsync(fileData, stoppingToken))
                 {
-                   File.SetCreationTime(fileData.FilePath,fileData.PhotoTaken);
-                   counter++;
+                    counter++;
                 }
             }
             logger.LogInformation("Update File Created Dates Thread {TaskId} finished. Updated {Counter} files", taskId, counter);
         }
     }
 
-    private record FileData(string FilePath, DateTime PhotoTaken);
+    private async Task<bool> UpdateFileAsync(FileData fileData, CancellationToken stoppingToken)
+    {
+        try
+        {
+            File.SetCreationTime(fileData.FilePath, fileData.PhotoTaken);
+
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var photoFile = await context.PhotoFiles.FirstOrDefaultAsync(x => x.Id == fileData.Id, stoppingToken);
+            if (photoFile is null)
+            {
+                logger.LogWarning("File {FilePath} no longer exists in the database, skipping", fileData.FilePath);
+                return false;
+            }
+
+            photoFile.FileCreated = fileData.PhotoTaken;
+            await context.SaveChangesAsync(stoppingToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to update created date for file {FilePath}, skipping", fileData.FilePath);
+            return false;
+        }
+    }
+
+    private record FileData(Guid Id, string FilePath, DateTime PhotoTaken);
 }

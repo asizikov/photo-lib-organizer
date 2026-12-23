@@ -86,6 +86,33 @@ public class ExtractDataFromFileCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_WhenExtractionFails_ReturnsEmptyGuidWithoutSaving()
+    {
+        _fileDataExtractorService
+            .Setup(x => x.ExtractFileDataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FileNotFoundException("deleted mid-run"));
+
+        var result = await _sut.Handle(new ExtractDataFromFileCommand { FilePath = "/photos/gone.jpg" },
+            CancellationToken.None);
+
+        Assert.Equal(Guid.Empty, result);
+        _mediator.Verify(x => x.Send(It.IsAny<CreateOrUpdateFileCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_WhenCancelled_PropagatesOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        _fileDataExtractorService
+            .Setup(x => x.ExtractFileDataAsync(It.IsAny<string>(), cts.Token))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _sut.Handle(new ExtractDataFromFileCommand { FilePath = "/photos/test.jpg" }, cts.Token));
+    }
+
+    [Fact]
     public async Task Handle_PassesCancellationTokenToExtractor()
     {
         // Arrange
