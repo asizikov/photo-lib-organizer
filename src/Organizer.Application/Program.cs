@@ -1,11 +1,9 @@
 ﻿using System.Reflection;
-using MediatR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Organizer.Application.DependencyInjection;
-using Organizer.Application.Services;
 
 ThreadPool.SetMinThreads(100, 100);
 
@@ -20,7 +18,6 @@ var host = Host.CreateDefaultBuilder(args)
     .ConfigureServices((context, services) =>
     {
         services.AddApplication(context.Configuration);
-        services.AddHostedService<WorkflowService>();
     })
     .Build();
 

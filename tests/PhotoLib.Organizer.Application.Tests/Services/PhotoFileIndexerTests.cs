@@ -1,32 +1,30 @@
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Organizer.Application.Commands;
 using Organizer.Application.Services;
 using Organizer.Domain.Entities;
 
-namespace PhotoLib.Organizer.Application.Tests.Commands;
+namespace PhotoLib.Organizer.Application.Tests.Services;
 
-public class ExtractDataFromFileCommandHandlerTests
+public class PhotoFileIndexerTests
 {
     private readonly Mock<IFileDataExtractorService> _fileDataExtractorService;
-    private readonly Mock<IMediator> _mediator;
-    private readonly Mock<ILogger<ExtractDataFromFileCommandHandler>> _logger;
-    private readonly ExtractDataFromFileCommandHandler _sut;
+    private readonly Mock<IPhotoFileStore> _store;
+    private readonly Mock<ILogger<PhotoFileIndexer>> _logger;
+    private readonly PhotoFileIndexer _sut;
 
-    public ExtractDataFromFileCommandHandlerTests()
+    public PhotoFileIndexerTests()
     {
         _fileDataExtractorService = new Mock<IFileDataExtractorService>();
-        _mediator = new Mock<IMediator>();
-        _logger = new Mock<ILogger<ExtractDataFromFileCommandHandler>>();
-        _sut = new ExtractDataFromFileCommandHandler(
+        _store = new Mock<IPhotoFileStore>();
+        _logger = new Mock<ILogger<PhotoFileIndexer>>();
+        _sut = new PhotoFileIndexer(
             _fileDataExtractorService.Object,
             _logger.Object,
-            _mediator.Object);
+            _store.Object);
     }
 
     [Fact]
-    public async Task Handle_ExtractsFileDataAndSendsCreateOrUpdateCommand()
+    public async Task IndexFileAsync_ExtractsAndSavesFileData()
     {
         // Arrange
         var filePath = "/photos/test.jpg";
@@ -42,23 +40,21 @@ public class ExtractDataFromFileCommandHandlerTests
             .Setup(x => x.ExtractFileDataAsync(filePath, It.IsAny<CancellationToken>()))
             .ReturnsAsync(photoFile);
 
-        _mediator
-            .Setup(x => x.Send(It.Is<CreateOrUpdateFileCommand>(c => c.File == photoFile), It.IsAny<CancellationToken>()))
+        _store
+            .Setup(x => x.CreateOrUpdateAsync(photoFile, It.IsAny<CancellationToken>()))
             .ReturnsAsync(expectedId);
 
-        var command = new ExtractDataFromFileCommand { FilePath = filePath };
-
         // Act
-        var result = await _sut.Handle(command, CancellationToken.None);
+        var result = await _sut.IndexFileAsync(filePath, CancellationToken.None);
 
         // Assert
         Assert.Equal(expectedId, result);
         _fileDataExtractorService.Verify(x => x.ExtractFileDataAsync(filePath, It.IsAny<CancellationToken>()), Times.Once);
-        _mediator.Verify(x => x.Send(It.Is<CreateOrUpdateFileCommand>(c => c.File == photoFile), It.IsAny<CancellationToken>()), Times.Once);
+        _store.Verify(x => x.CreateOrUpdateAsync(photoFile, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Handle_WhenSaveFails_ReturnsEmptyGuid()
+    public async Task IndexFileAsync_WhenSaveFails_ReturnsEmptyGuid()
     {
         // Arrange
         var filePath = "/photos/test.jpg";
@@ -72,35 +68,32 @@ public class ExtractDataFromFileCommandHandlerTests
             .Setup(x => x.ExtractFileDataAsync(filePath, It.IsAny<CancellationToken>()))
             .ReturnsAsync(photoFile);
 
-        _mediator
-            .Setup(x => x.Send(It.IsAny<CreateOrUpdateFileCommand>(), It.IsAny<CancellationToken>()))
+        _store
+            .Setup(x => x.CreateOrUpdateAsync(It.IsAny<PhotoFile>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Exception("DB error"));
 
-        var command = new ExtractDataFromFileCommand { FilePath = filePath };
-
         // Act
-        var result = await _sut.Handle(command, CancellationToken.None);
+        var result = await _sut.IndexFileAsync(filePath, CancellationToken.None);
 
         // Assert
         Assert.Equal(Guid.Empty, result);
     }
 
     [Fact]
-    public async Task Handle_WhenExtractionFails_ReturnsEmptyGuidWithoutSaving()
+    public async Task IndexFileAsync_WhenExtractionFails_ReturnsEmptyGuidWithoutSaving()
     {
         _fileDataExtractorService
             .Setup(x => x.ExtractFileDataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new FileNotFoundException("deleted mid-run"));
 
-        var result = await _sut.Handle(new ExtractDataFromFileCommand { FilePath = "/photos/gone.jpg" },
-            CancellationToken.None);
+        var result = await _sut.IndexFileAsync("/photos/gone.jpg", CancellationToken.None);
 
         Assert.Equal(Guid.Empty, result);
-        _mediator.Verify(x => x.Send(It.IsAny<CreateOrUpdateFileCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        _store.Verify(x => x.CreateOrUpdateAsync(It.IsAny<PhotoFile>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task Handle_WhenCancelled_PropagatesOperationCanceledException()
+    public async Task IndexFileAsync_WhenCancelled_PropagatesOperationCanceledException()
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -109,11 +102,11 @@ public class ExtractDataFromFileCommandHandlerTests
             .ThrowsAsync(new OperationCanceledException(cts.Token));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            _sut.Handle(new ExtractDataFromFileCommand { FilePath = "/photos/test.jpg" }, cts.Token));
+            _sut.IndexFileAsync("/photos/test.jpg", cts.Token));
     }
 
     [Fact]
-    public async Task Handle_PassesCancellationTokenToExtractor()
+    public async Task IndexFileAsync_PassesCancellationTokenToExtractorAndStore()
     {
         // Arrange
         using var cts = new CancellationTokenSource();
@@ -125,15 +118,15 @@ public class ExtractDataFromFileCommandHandlerTests
             .Setup(x => x.ExtractFileDataAsync(filePath, token))
             .ReturnsAsync(photoFile);
 
-        _mediator
-            .Setup(x => x.Send(It.IsAny<CreateOrUpdateFileCommand>(), token))
+        _store
+            .Setup(x => x.CreateOrUpdateAsync(photoFile, token))
             .ReturnsAsync(Guid.NewGuid());
 
         // Act
-        await _sut.Handle(new ExtractDataFromFileCommand { FilePath = filePath }, token);
+        await _sut.IndexFileAsync(filePath, token);
 
         // Assert
         _fileDataExtractorService.Verify(x => x.ExtractFileDataAsync(filePath, token), Times.Once);
-        _mediator.Verify(x => x.Send(It.IsAny<CreateOrUpdateFileCommand>(), token), Times.Once);
+        _store.Verify(x => x.CreateOrUpdateAsync(photoFile, token), Times.Once);
     }
 }

@@ -1,9 +1,7 @@
-using MediatR;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
-using Organizer.Application.Commands;
 using Organizer.Application.Configuration;
 using Organizer.Application.Services;
 
@@ -11,13 +9,15 @@ namespace PhotoLib.Organizer.Application.Tests.Services;
 
 public class WorkflowServiceTests
 {
-    private readonly Mock<IMediator> _mediator;
+    private readonly Mock<IIndexBuilder> _indexBuilder;
+    private readonly Mock<IFileCreatedDateUpdater> _dateUpdater;
     private readonly Mock<ILogger<WorkflowService>> _logger;
     private readonly Mock<IHostApplicationLifetime> _hostApplicationLifetime;
 
     public WorkflowServiceTests()
     {
-        _mediator = new Mock<IMediator>();
+        _indexBuilder = new Mock<IIndexBuilder>();
+        _dateUpdater = new Mock<IFileCreatedDateUpdater>();
         _logger = new Mock<ILogger<WorkflowService>>();
         _hostApplicationLifetime = new Mock<IHostApplicationLifetime>();
     }
@@ -28,61 +28,61 @@ public class WorkflowServiceTests
         {
             DirectoriesToProcess = directories
         });
-        return new WorkflowService(_mediator.Object, _logger.Object, _hostApplicationLifetime.Object, options);
+        return new WorkflowService(_indexBuilder.Object, _dateUpdater.Object, _logger.Object,
+            _hostApplicationLifetime.Object, options);
     }
 
     [Fact]
-    public async Task ExecuteAsync_SendsBuildIndexCommandForEachDirectory()
+    public async Task ExecuteAsync_BuildsIndexForEachDirectory()
     {
         // Arrange
         var dirs = new[] { "/photos/dir1", "/photos/dir2" };
-        var service = CreateService(dirs);
+        using var service = CreateService(dirs);
 
-        _mediator
-            .Setup(x => x.Send(It.IsAny<BuildIndexCommand>(), It.IsAny<CancellationToken>()))
+        _indexBuilder
+            .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        _mediator
-            .Setup(x => x.Send(It.IsAny<UpdateFileCreatedDatesCommand>(), It.IsAny<CancellationToken>()))
+        _dateUpdater
+            .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         using var cts = new CancellationTokenSource();
 
         // Act
         await service.StartAsync(cts.Token);
-        // Give the background service time to complete
-        await Task.Delay(500);
+        await service.ExecuteTask!;
 
         // Assert
-        _mediator.Verify(
-            x => x.Send(It.Is<BuildIndexCommand>(c => c.SourceDirectory == "/photos/dir1"), It.IsAny<CancellationToken>()),
+        _indexBuilder.Verify(
+            x => x.BuildIndexAsync("/photos/dir1", It.IsAny<CancellationToken>()),
             Times.Once);
-        _mediator.Verify(
-            x => x.Send(It.Is<BuildIndexCommand>(c => c.SourceDirectory == "/photos/dir2"), It.IsAny<CancellationToken>()),
+        _indexBuilder.Verify(
+            x => x.BuildIndexAsync("/photos/dir2", It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
     [Fact]
-    public async Task ExecuteAsync_SendsUpdateFileCreatedDatesCommand()
+    public async Task ExecuteAsync_UpdatesFileCreatedDates()
     {
         // Arrange
-        var service = CreateService(new[] { "/photos/dir1" });
+        using var service = CreateService(new[] { "/photos/dir1" });
 
-        _mediator
-            .Setup(x => x.Send(It.IsAny<BuildIndexCommand>(), It.IsAny<CancellationToken>()))
+        _indexBuilder
+            .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        _mediator
-            .Setup(x => x.Send(It.IsAny<UpdateFileCreatedDatesCommand>(), It.IsAny<CancellationToken>()))
+        _dateUpdater
+            .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         using var cts = new CancellationTokenSource();
 
         // Act
         await service.StartAsync(cts.Token);
-        await Task.Delay(500);
+        await service.ExecuteTask!;
 
         // Assert
-        _mediator.Verify(
-            x => x.Send(It.IsAny<UpdateFileCreatedDatesCommand>(), It.IsAny<CancellationToken>()),
+        _dateUpdater.Verify(
+            x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -90,41 +90,41 @@ public class WorkflowServiceTests
     public async Task ExecuteAsync_StopsApplicationAfterCompletion()
     {
         // Arrange
-        var service = CreateService(Array.Empty<string>());
+        using var service = CreateService(Array.Empty<string>());
 
-        _mediator
-            .Setup(x => x.Send(It.IsAny<UpdateFileCreatedDatesCommand>(), It.IsAny<CancellationToken>()))
+        _dateUpdater
+            .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         using var cts = new CancellationTokenSource();
 
         // Act
         await service.StartAsync(cts.Token);
-        await Task.Delay(500);
+        await service.ExecuteTask!;
 
         // Assert
         _hostApplicationLifetime.Verify(x => x.StopApplication(), Times.Once);
     }
 
     [Fact]
-    public async Task ExecuteAsync_WithNoDirectories_StillSendsUpdateAndStops()
+    public async Task ExecuteAsync_WithNoDirectories_StillUpdatesFileCreatedDatesAndStops()
     {
         // Arrange
-        var service = CreateService(Array.Empty<string>());
+        using var service = CreateService(Array.Empty<string>());
 
-        _mediator
-            .Setup(x => x.Send(It.IsAny<UpdateFileCreatedDatesCommand>(), It.IsAny<CancellationToken>()))
+        _dateUpdater
+            .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         using var cts = new CancellationTokenSource();
 
         // Act
         await service.StartAsync(cts.Token);
-        await Task.Delay(500);
+        await service.ExecuteTask!;
 
         // Assert
-        _mediator.Verify(x => x.Send(It.IsAny<BuildIndexCommand>(), It.IsAny<CancellationToken>()), Times.Never);
-        _mediator.Verify(x => x.Send(It.IsAny<UpdateFileCreatedDatesCommand>(), It.IsAny<CancellationToken>()), Times.Once);
+        _indexBuilder.Verify(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _dateUpdater.Verify(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _hostApplicationLifetime.Verify(x => x.StopApplication(), Times.Once);
     }
 }

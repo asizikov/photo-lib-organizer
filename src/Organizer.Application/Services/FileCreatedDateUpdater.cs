@@ -1,25 +1,29 @@
 ﻿using System.Threading.Channels;
-using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Organizer.Infrastructure.Persistence;
 
-namespace Organizer.Application.Commands;
+namespace Organizer.Application.Services;
 
-public class UpdateFileCreatedDatesCommandHandler : IRequestHandler<UpdateFileCreatedDatesCommand>
+public interface IFileCreatedDateUpdater
+{
+    Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken);
+}
+
+public class FileCreatedDateUpdater : IFileCreatedDateUpdater
 {
     private readonly IServiceScopeFactory scopeFactory;
-    private readonly ILogger<UpdateFileCreatedDatesCommandHandler> logger;
+    private readonly ILogger<FileCreatedDateUpdater> logger;
 
-    public UpdateFileCreatedDatesCommandHandler(IServiceScopeFactory scopeFactory,
-        ILogger<UpdateFileCreatedDatesCommandHandler> logger)
+    public FileCreatedDateUpdater(IServiceScopeFactory scopeFactory,
+        ILogger<FileCreatedDateUpdater> logger)
     {
         this.scopeFactory = scopeFactory;
         this.logger = logger;
     }
     
-    public async Task Handle(UpdateFileCreatedDatesCommand request, CancellationToken cancellationToken)
+    public async Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken)
     {
         var channel = Channel.CreateBounded<FileData>(new BoundedChannelOptions(1000)
         {

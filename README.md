@@ -44,20 +44,16 @@ Use the same prefix with `dotnet run` for the console app if needed.
 flowchart TD
     Start([Application Start]) --> WF[WorkflowService\nBackgroundService]
 
-    WF -->|for each configured directory| BIC[BuildIndexCommand]
+    WF -->|for each configured directory| BI[IndexBuilder]
     
     subgraph indexing ["Phase 1: Build Index"]
-        BIC --> BIH[BuildIndexCommandHandler]
-        BIH --> CH[Channel&lt;string&gt;\nBounded 1000]
+        BI --> ENUM[Recursively enumerate files]
+        ENUM -->|file paths| CH[Channel&lt;string&gt;\nBounded 1000]
         
-        CH -->|Producer| ENUM[Enumerate files\nin directory]
-        ENUM -->|file paths| CH
+        CH -->|10 consumer tasks| EXT[PhotoFileIndexer]
         
-        CH -->|10 Consumer tasks| EXT[ExtractDataFromFileCommand]
-        
-        subgraph extraction ["Data Extraction"]
-            EXT --> EXTH[ExtractDataFromFileCommandHandler]
-            EXTH --> FDE[FileDataExtractorService]
+        subgraph extraction ["Per-file DI scope"]
+            EXT --> FDE[FileDataExtractorService]
             
             FDE --> EXIF[Read EXIF metadata\nDate, GPS coords]
             FDE --> FNP[FileNameParser\nFallback date extraction]
@@ -66,21 +62,20 @@ flowchart TD
             EXIF --> PF[PhotoFile entity]
             FNP --> PF
             HASH --> PF
+            PF --> STORE[PhotoFileStore]
         end
         
-        PF --> COU[CreateOrUpdateFileCommand]
-        COU --> COUH[CreateOrUpdateFileCommandHandler]
-        COUH --> DB[(MS SQL\nPhotoFiles)]
+        STORE --> DB[(MS SQL\nPhotoFiles)]
     end
 
-    WF -->|after indexing| UFD[UpdateFileCreatedDatesCommand]
+    WF -->|after indexing| UFD[FileCreatedDateUpdater]
     
     subgraph datefix ["Phase 2: Fix File Dates"]
-        UFD --> UFDH[UpdateFileCreatedDatesCommandHandler]
-        UFDH --> QUERY[Query files where\nPhotoTaken ≠ FileCreated]
-        QUERY --> DB
-        DB --> CH2[Channel&lt;FileData&gt;\nBounded 1000]
-        CH2 -->|10 Consumer tasks| SETDATE[Set file creation time\nto PhotoTaken date]
+        UFD --> QUERY[Query files where\nPhotoTaken ≠ FileCreated]
+        DB --> QUERY
+        QUERY --> CH2[Channel&lt;FileData&gt;\nBounded 1000]
+        CH2 -->|10 consumer tasks| SETDATE[Set file creation time\nto PhotoTaken date]
+        SETDATE -->|persist FileCreated| DB
     end
 
     style indexing fill:#e8f4f8,stroke:#2196F3
