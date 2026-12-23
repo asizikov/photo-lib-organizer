@@ -17,7 +17,11 @@ public static class ServiceCollectionExtensions
 
         services.AddTransient<IFileDataExtractorService, FileDataExtractorService>();
         services.AddSingleton<IFileNameParser, FileNameParser>();
-        services.AddMediatR(cfg => { cfg.RegisterServicesFromAssembly(typeof(Program).Assembly); });
+        services.AddSingleton<IIndexBuilder, IndexBuilder>();
+        services.AddSingleton<IFileCreatedDateUpdater, FileCreatedDateUpdater>();
+        services.AddScoped<IPhotoFileIndexer, PhotoFileIndexer>();
+        services.AddScoped<IPhotoFileStore, PhotoFileStore>();
+        services.AddHostedService<WorkflowService>();
         services.Configure<OrganizerOptions>(contextConfiguration.GetSection(OrganizerOptions.Key));
         return services;
     }

@@ -1,17 +1,17 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Organizer.Application.Commands;
+using Organizer.Application.Services;
 using Organizer.Domain.Entities;
 using Organizer.Infrastructure.Persistence;
 
-namespace PhotoLib.Organizer.Application.Tests.Commands;
+namespace PhotoLib.Organizer.Application.Tests.Services;
 
-public sealed class UpdateFileCreatedDatesCommandHandlerTests : IDisposable
+public sealed class FileCreatedDateUpdaterTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "photolib-tests-" + Guid.NewGuid());
 
-    public UpdateFileCreatedDatesCommandHandlerTests()
+    public FileCreatedDateUpdaterTests()
     {
         Directory.CreateDirectory(_root);
     }
@@ -19,7 +19,7 @@ public sealed class UpdateFileCreatedDatesCommandHandlerTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     [Fact]
-    public async Task Handle_PersistsFileCreatedAndSkipsFilesThatFail()
+    public async Task UpdateFileCreatedDatesAsync_PersistsFileCreatedAndSkipsFilesThatFail()
     {
         var photoTaken = new DateTime(2020, 1, 2, 3, 4, 5);
         var existingPath = Path.Combine(_root, "photo.jpg");
@@ -43,10 +43,10 @@ public sealed class UpdateFileCreatedDatesCommandHandlerTests : IDisposable
             await context.SaveChangesAsync();
         }
 
-        var sut = new UpdateFileCreatedDatesCommandHandler(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<UpdateFileCreatedDatesCommandHandler>.Instance);
+        var sut = new FileCreatedDateUpdater(provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<FileCreatedDateUpdater>.Instance);
 
-        await sut.Handle(new UpdateFileCreatedDatesCommand(), CancellationToken.None);
+        await sut.UpdateFileCreatedDatesAsync(CancellationToken.None);
 
         await using (var scope = provider.CreateAsyncScope())
         {

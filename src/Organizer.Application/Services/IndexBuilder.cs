@@ -1,11 +1,15 @@
 ﻿using System.Threading.Channels;
-using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Organizer.Application.Commands;
+namespace Organizer.Application.Services;
 
-public class BuildIndexCommandHandler : IRequestHandler<BuildIndexCommand>
+public interface IIndexBuilder
+{
+    Task BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken);
+}
+
+public class IndexBuilder : IIndexBuilder
 {
     private static readonly EnumerationOptions FileEnumerationOptions = new()
     {
@@ -14,20 +18,15 @@ public class BuildIndexCommandHandler : IRequestHandler<BuildIndexCommand>
     };
 
     private readonly IServiceScopeFactory scopeFactory;
-    private readonly ILogger<BuildIndexCommandHandler> logger;
+    private readonly ILogger<IndexBuilder> logger;
 
-    public BuildIndexCommandHandler(IServiceScopeFactory scopeFactory, ILogger<BuildIndexCommandHandler> logger)
+    public IndexBuilder(IServiceScopeFactory scopeFactory, ILogger<IndexBuilder> logger)
     {
         this.scopeFactory = scopeFactory;
         this.logger = logger;
     }
 
-    public async Task Handle(BuildIndexCommand request, CancellationToken cancellationToken)
-    {
-        await StartReadingFilesAsync(request.SourceDirectory, cancellationToken);
-    }
-
-    private async Task StartReadingFilesAsync(string sourceDirectory, CancellationToken stoppingToken)
+    public async Task BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken)
     {
         var channel = Channel.CreateBounded<string>(new BoundedChannelOptions(1000)
         {
@@ -108,8 +107,8 @@ public class BuildIndexCommandHandler : IRequestHandler<BuildIndexCommand>
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
-            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
-            var id = await mediator.Send(new ExtractDataFromFileCommand { FilePath = filePath }, stoppingToken);
+            var indexer = scope.ServiceProvider.GetRequiredService<IPhotoFileIndexer>();
+            var id = await indexer.IndexFileAsync(filePath, stoppingToken);
             return id != Guid.Empty;
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
