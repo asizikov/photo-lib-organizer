@@ -10,9 +10,9 @@ namespace Organizer.Application.DependencyInjection;
 public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddApplication(this IServiceCollection services,
-        IConfiguration contextConfiguration)
+        IConfiguration contextConfiguration, string? connectionString = null, string[]? directories = null)
     {
-        var connectionString = SqliteDatabase.GetConnectionString(contextConfiguration);
+        connectionString ??= SqliteDatabase.GetConnectionString(contextConfiguration);
         services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString));
 
         services.AddTransient<IFileDataExtractorService, FileDataExtractorService>();
@@ -21,10 +21,15 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFileCreatedDateUpdater, FileCreatedDateUpdater>();
         services.AddScoped<IPhotoFileIndexer, PhotoFileIndexer>();
         services.AddScoped<IPhotoFileStore, PhotoFileStore>();
-        services.AddHostedService<SqliteDatabase>();
-        services.AddHostedService<WorkflowService>();
+        services.AddSingleton<SqliteDatabase>();
+        services.AddScoped<DuplicateFinder>();
         services.AddOptions<OrganizerOptions>()
             .Bind(contextConfiguration.GetSection(OrganizerOptions.Key))
+            .PostConfigure(options =>
+            {
+                if (directories is { Length: > 0 })
+                    options.DirectoriesToProcess = directories;
+            })
             .Validate(options => options.MaxDegreeOfParallelism > 0, "MaxDegreeOfParallelism must be greater than zero.")
             .Validate(options => options.WriteBatchSize > 0, "WriteBatchSize must be greater than zero.")
             .Validate(options => options.DirectoriesToProcess.All(path => !string.IsNullOrWhiteSpace(path)),

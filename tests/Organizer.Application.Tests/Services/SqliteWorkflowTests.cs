@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -93,16 +94,46 @@ public class SqliteWorkflowTests
     private static async Task<PhotoFile[]> RunWorkflowAsync(string photoDirectory, string connectionString,
         CancellationToken cancellationToken)
     {
-        using var host = CreateHost(photoDirectory, connectionString);
-        await host.StartAsync(cancellationToken);
-        await host.WaitForShutdownAsync(cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        var workflow = host.Services.GetServices<IHostedService>().OfType<WorkflowService>().Single();
-        await workflow.ExecuteTask!.WaitAsync(cancellationToken);
+        var result = await RunCliAsync(Path.GetDirectoryName(photoDirectory)!, connectionString, cancellationToken,
+            $"--{OrganizerOptions.Key}:DirectoriesToProcess:0", photoDirectory);
+        // The corrupt input is reported but does not prevent indexing or fixing other photos.
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("1 failed", result.Output);
 
+        using var host = CreateHost(photoDirectory, connectionString);
         await using var scope = host.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         return await context.PhotoFiles.AsNoTracking().OrderBy(row => row.FilePath).ToArrayAsync(cancellationToken);
+    }
+
+    internal static async Task<(int ExitCode, string Output, string Error)> RunCliAsync(string workingDirectory,
+        string connectionString, CancellationToken cancellationToken, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add(typeof(IndexBuilder).Assembly.Location);
+        start.ArgumentList.Add($"--ConnectionStrings:PhotolibOrganizerDb={connectionString}");
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Failed to start organizer.");
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+            return (process.ExitCode, await output, await error);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            throw;
+        }
     }
 
     private static IHost CreateHost(string photoDirectory, string connectionString)
