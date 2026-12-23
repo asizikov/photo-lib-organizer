@@ -1,0 +1,169 @@
+using System.CommandLine;
+using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Organizer.Application.Configuration;
+using Organizer.Application.DependencyInjection;
+using Organizer.Application.Persistence;
+using Organizer.Application.Services;
+using Organizer.Domain.Entities;
+
+namespace Organizer.Application;
+
+internal static class OrganizerCli
+{
+    private enum Operation { All, Index, FixDates, Duplicates }
+
+    public static Task<int> RunAsync(string[] args)
+    {
+        var dryRun = new Option<bool>("--dry-run") { Recursive = true, Description = "Preview without making changes." };
+        var directories = new Argument<string[]>("dirs")
+        {
+            Arity = ArgumentArity.ZeroOrMore,
+            Description = "Photo directories, overriding configured directories."
+        };
+        var root = new RootCommand("Index photos and fix their creation dates. Without a command, run both operations.");
+        var index = new Command("index", "Update the photo index incrementally.");
+        var dates = new Command("fix-dates", "Set creation dates to the indexed photo dates.");
+        var duplicates = new Command("duplicates", "List photos with matching content hashes.");
+        index.Arguments.Add(directories);
+        root.Options.Add(dryRun);
+        root.Subcommands.Add(index);
+        root.Subcommands.Add(dates);
+        root.Subcommands.Add(duplicates);
+
+        var (commandArgs, configurationArgs) = SplitArguments(args);
+        root.SetAction((result, token) => ExecuteAsync(Operation.All, result.GetValue(dryRun), [], configurationArgs, token));
+        index.SetAction((result, token) => ExecuteAsync(Operation.Index, result.GetValue(dryRun),
+            result.GetValue(directories) ?? [], configurationArgs, token));
+        dates.SetAction((result, token) => ExecuteAsync(Operation.FixDates, result.GetValue(dryRun), [], configurationArgs, token));
+        duplicates.SetAction((result, token) => ExecuteAsync(Operation.Duplicates, result.GetValue(dryRun), [], configurationArgs, token));
+        return root.Parse(commandArgs).InvokeAsync();
+    }
+
+    private static (string[] Command, string[] Configuration) SplitArguments(string[] args)
+    {
+        var command = new List<string>();
+        var configuration = new List<string>();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                command.AddRange(args[i..]);
+                break;
+            }
+
+            var key = arg.Split('=', 2)[0];
+            if (key.StartsWith("--AppConfiguration:", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("--ConnectionStrings:", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("--Logging:", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("--environment", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("--contentRoot", StringComparison.OrdinalIgnoreCase))
+            {
+                if (key != arg)
+                {
+                    configuration.Add(arg);
+                    continue;
+                }
+
+                if (i + 1 < args.Length && !args[i + 1].StartsWith('-'))
+                {
+                    configuration.Add($"{key}={args[++i]}");
+                    continue;
+                }
+            }
+
+            command.Add(arg);
+        }
+
+        return (command.ToArray(), configuration.ToArray());
+    }
+
+    private static async Task<int> ExecuteAsync(Operation operation, bool dryRun, string[] directories,
+        string[] configurationArgs, CancellationToken cancellationToken)
+    {
+        var builder = Host.CreateApplicationBuilder(configurationArgs);
+        var connectionString = SqliteDatabase.GetConnectionString(builder.Configuration);
+        var readOnly = dryRun || operation == Operation.Duplicates ? new ReadOnlyIndex(connectionString) : null;
+        if (readOnly is { Exists: false } && operation is Operation.FixDates or Operation.Duplicates)
+            throw new InvalidOperationException("No SQLite index exists. Run index first.");
+        if (directories.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("Directory arguments cannot be blank.");
+
+        builder.Services.AddApplication(builder.Configuration, readOnly?.ConnectionString ?? connectionString, directories);
+        using var host = builder.Build();
+        var services = host.Services;
+        var options = services.GetRequiredService<IOptions<OrganizerOptions>>().Value;
+        if (operation == Operation.Index && options.DirectoriesToProcess.Length == 0)
+            throw new ArgumentException("Specify a photo directory or configure DirectoriesToProcess.");
+        if (readOnly is null)
+            await services.GetRequiredService<SqliteDatabase>().InitializeAsync(cancellationToken);
+
+        var failed = false;
+        Dictionary<string, PhotoFile?>? changes = dryRun && operation == Operation.All ? new(StringComparer.Ordinal) : null;
+        if (operation is Operation.All or Operation.Index)
+            failed = await RunIndexAsync(services, options.DirectoriesToProcess, dryRun, readOnly?.Exists ?? true, changes, cancellationToken);
+        if (operation is Operation.All or Operation.FixDates)
+        {
+            var updater = services.GetRequiredService<IFileCreatedDateUpdater>();
+            if (dryRun)
+                await updater.PreviewAsync(readOnly!.Exists, changes, Console.Out, cancellationToken);
+            else
+                failed |= await updater.UpdateFileCreatedDatesAsync(cancellationToken) != 0;
+        }
+
+        if (operation == Operation.Duplicates)
+            await ListDuplicatesAsync(services, cancellationToken);
+
+        readOnly?.VerifyUnchanged();
+        return failed ? 1 : 0;
+    }
+
+    private static async Task<bool> RunIndexAsync(IServiceProvider services, string[] directories, bool dryRun,
+        bool databaseExists, Dictionary<string, PhotoFile?>? changes, CancellationToken cancellationToken)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var indexer = services.GetRequiredService<IIndexBuilder>();
+        var roots = directories.Select(Path.TrimEndingDirectorySeparator).ToArray();
+        var result = dryRun
+            ? await indexer.PreviewAsync(roots, databaseExists, changes, cancellationToken)
+            : await indexer.BuildIndexAsync(roots, cancellationToken);
+        var elapsed = stopwatch.Elapsed.TotalSeconds;
+        if (dryRun)
+        {
+            Console.WriteLine($"Index preview: {result.New} new, {result.Updated} updated, {result.Unchanged} unchanged (skipped), {result.Pruned} pruned, {result.Failed} failed");
+        }
+        else
+        {
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(OrganizerCli)).LogInformation(
+                "Indexing: {New} new, {Updated} updated, {Unchanged} unchanged (skipped), {Pruned} pruned, {Failed} failed; {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
+                result.New, result.Updated, result.Unchanged, result.Pruned, result.Failed, result.Processed, elapsed,
+                elapsed > 0 ? result.Processed / elapsed : 0);
+        }
+        return result.UnreadableDirectories != 0 || result.Failed != 0;
+    }
+
+    private static async Task ListDuplicatesAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var finder = scope.ServiceProvider.GetRequiredService<DuplicateFinder>();
+        string? previousHash = null;
+        await foreach (var file in finder.FindAsync().WithCancellation(cancellationToken))
+        {
+            if (file.Hash != previousHash)
+            {
+                Console.WriteLine($"{file.Hash} ({file.CopyCount} copies)");
+                previousHash = file.Hash;
+            }
+
+            var size = file.Size is long bytes ? $"{bytes} bytes" : "unknown size";
+            Console.WriteLine($"  {size}: {file.Path}");
+        }
+
+        if (previousHash is null)
+            Console.WriteLine("No duplicates found.");
+    }
+}

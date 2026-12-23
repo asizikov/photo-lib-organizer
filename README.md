@@ -27,15 +27,26 @@ Run from the application directory. Point the organizer at a **copy** of your ph
 
 ```sh
 cd src/Organizer.Application
-dotnet run -- --AppConfiguration:OrganizerConfiguration:DirectoriesToProcess:0 /path/to/test-photos \
-  --ConnectionStrings:PhotolibOrganizerDb "Data Source=/path/to/test-index.db"
+export ConnectionStrings__PhotolibOrganizerDb="Data Source=/path/to/test-index.db"
+dotnet run -- --help
+dotnet run -- index /path/to/test-photos --dry-run
+dotnet run -- index /path/to/test-photos
+dotnet run -- duplicates
+dotnet run -- fix-dates --dry-run
+dotnet run -- fix-dates
 ```
 
-Use double underscores for environment variables and a zero-based index for each directory:
+`index [dirs...]` only updates the index. If you supply directories, they replace the configured list for that run. `duplicates` reads the index and prints each matching hash, copy count, and the size and path of each copy. `fix-dates` uses the dates already stored in the index.
+
+Without a command, the organizer indexes the configured directories and then fixes dates. Use double underscores for environment variables and a zero-based index for each directory:
 
 ```sh
 AppConfiguration__OrganizerConfiguration__DirectoriesToProcess__0=/path/to/test-photos dotnet run
 ```
+
+`--dry-run` works before or after a command. Index previews report new, updated and pruned counts without creating or updating the database. Date previews list each path and its target creation date. With no command, `--dry-run` previews date fixes against the would-be index, including newly discovered files. `duplicates` is always read-only.
+
+Help exits successfully without opening the index. Invalid commands, invalid input, and processing failures return a nonzero exit code; recoverable per-file failures do not stop other files from being processed.
 
 By default, the app creates `photolib-organizer.db` next to the application binary (typically `bin/Debug/net11.0` for `dotnet run`). Use a writable, persistent directory outside the build output if you want to keep the index when cleaning or redeploying the app. Override it via `ConnectionStrings__PhotolibOrganizerDb` or `--ConnectionStrings:PhotolibOrganizerDb`; relative override paths resolve from the working directory. Use a local file backed by a filesystem that supports SQLite WAL. The default busy timeout is 30 seconds and can be overridden with `Default Timeout` in the connection string. For a persistent local override, use user secrets:
 
@@ -57,7 +68,9 @@ From the repository root, run `dotnet test`. The integration test uses synthetic
 
 ## EF Core migrations
 
-The app applies SQLite migrations and enables write-ahead logging (WAL) before scanning any photos. The original SQL Server migrations were replaced with one SQLite baseline. There is no data migration: remove any old connection-string overrides and rerun the organizer to rebuild the index from your photos.
+Mutating runs apply SQLite migrations and enable write-ahead logging (WAL). Previews and `duplicates` never migrate the index or create SQLite sidecars. If a pending WAL or rollback journal prevents a safe read, close other index users and let a writable SQLite connection recover or checkpoint the index before retrying. Run `index` first if `duplicates` or `fix-dates --dry-run` reports that the index is missing.
+
+The original SQL Server migrations were replaced with one SQLite baseline. There is no data migration: remove any old connection-string overrides and rerun the organizer to rebuild the index from your photos.
 
 File paths are unique and matched case-sensitively. SQLite keeps the model's string length metadata but does not enforce those lengths. The design-time factory uses the same SQLite defaults and configuration sources as the app. With `dotnet-ef` installed, check migration discovery and model parity:
 
@@ -83,10 +96,15 @@ test -f "$db" && sqlite3 -bail -header -column -cmd 'PRAGMA query_only = ON;' "$
 
 ```mermaid
 flowchart TD
-    Start([Application Start]) --> INIT[Apply SQLite migrations and enable WAL]
-    INIT --> WF[WorkflowService\nBackgroundService]
+    Start([Application Start]) --> CLI[Parse CLI command]
+    CLI -->|mutating| INIT[Apply SQLite migrations and enable WAL]
+    INIT --> WF[Run selected operation]
+    CLI -->|read-only| RO[Open existing index without writes]
+    RO --> WF
 
-    WF -->|all configured directories| BI[IndexBuilder]
+    WF -->|index / default| BI[IndexBuilder]
+    WF -->|duplicates| DUP[DuplicateFinder]
+    DUP --> DB
     
     subgraph indexing ["Phase 1: Build Index"]
         BI --> LOAD[Load existing index once
@@ -118,7 +136,7 @@ WriteBatchSize rows per transaction]
         PRUNE --> DB
     end
 
-    WF -->|after indexing| UFD[FileCreatedDateUpdater]
+    WF -->|fix-dates / default after indexing| UFD[FileCreatedDateUpdater]
     
     subgraph datefix ["Phase 2: Fix File Dates"]
         UFD --> QUERY[Query files where\nPhotoTaken ≠ FileCreated]

@@ -1,16 +1,20 @@
 ﻿using System.Diagnostics;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Organizer.Application.Configuration;
 using Organizer.Application.Persistence;
+using Organizer.Domain.Entities;
 
 namespace Organizer.Application.Services;
 
 public interface IFileCreatedDateUpdater
 {
-    Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken);
+    Task<long> UpdateFileCreatedDatesAsync(CancellationToken cancellationToken);
+    Task PreviewAsync(bool databaseExists, IReadOnlyDictionary<string, PhotoFile?>? changes, TextWriter output,
+        CancellationToken cancellationToken);
 }
 
 public class FileCreatedDateUpdater(
@@ -22,7 +26,50 @@ public class FileCreatedDateUpdater(
     private readonly ILogger<FileCreatedDateUpdater> logger = logger;
     private readonly IOptions<OrganizerOptions> options = options;
 
-    public async Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken)
+    private static readonly Expression<Func<PhotoFile, bool>> NeedsDateFix =
+        file => file.PhotoTaken != null && file.PhotoTaken != file.FileCreated;
+    private static readonly Func<PhotoFile, bool> NeedsDateFixInMemory = NeedsDateFix.Compile();
+
+    public async Task PreviewAsync(bool databaseExists, IReadOnlyDictionary<string, PhotoFile?>? changes,
+        TextWriter output, CancellationToken cancellationToken)
+    {
+        var count = 0;
+        if (databaseExists)
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var candidates = ProjectDates(context.PhotoFiles.AsNoTracking().Where(NeedsDateFix)
+                .OrderBy(file => file.FilePath));
+            await foreach (var file in candidates.AsAsyncEnumerable().WithCancellation(cancellationToken))
+            {
+                if (changes?.ContainsKey(file.FilePath) != true)
+                    Report(file.FilePath, file.PhotoTaken);
+            }
+        }
+
+        if (changes is not null)
+        {
+            foreach (var file in changes.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (file is not null && NeedsDateFixInMemory(file))
+                    Report(file.FilePath, file.PhotoTaken!.Value);
+            }
+        }
+
+        output.WriteLine($"Would update {count} file creation dates.");
+
+        void Report(string path, DateTime date)
+        {
+            output.WriteLine(FormattableString.Invariant($"Would set {path} to {date:O}"));
+            count++;
+        }
+    }
+
+    private static IQueryable<FileData> ProjectDates(IQueryable<PhotoFile> files) =>
+        files.Select(file => new FileData(file.Id, file.FilePath, file.PhotoTaken!.Value));
+
+    public async Task<long> UpdateFileCreatedDatesAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var stopwatch = Stopwatch.StartNew();
@@ -31,11 +78,7 @@ public class FileCreatedDateUpdater(
         await using (var scope = scopeFactory.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var files = context.PhotoFiles
-                .AsNoTracking()
-                .Where(x => x.PhotoTaken != x.FileCreated && x.PhotoTaken != null)
-                .Select(x => new FileData(x.Id, x.FilePath, x.PhotoTaken!.Value))
-                .AsAsyncEnumerable();
+            var files = ProjectDates(context.PhotoFiles.AsNoTracking().Where(NeedsDateFix)).AsAsyncEnumerable();
             await BatchPipeline.RunAsync<FileData>(
                 (writer, token) => Parallel.ForEachAsync(files, new ParallelOptions
                 {
@@ -60,6 +103,7 @@ public class FileCreatedDateUpdater(
         var elapsed = stopwatch.Elapsed.TotalSeconds;
         logger.LogInformation("File date updates: updated {Updated} of {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
             updated, processed, elapsed, elapsed > 0 ? processed / elapsed : 0);
+        return processed - updated;
     }
 
     private bool SetCreationTime(FileData fileData)

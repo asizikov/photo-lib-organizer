@@ -31,7 +31,7 @@ public class ServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public async Task AddApplication_ResolvesHostedWorkflowAndScopedFileServices()
+    public async Task AddApplication_ResolvesScopedFileServices()
     {
         using var host = new HostBuilder()
             .UseDefaultServiceProvider(options =>
@@ -48,7 +48,6 @@ public class ServiceCollectionExtensionsTests
             .Build();
         var provider = host.Services;
 
-        Assert.Single(provider.GetServices<IHostedService>().OfType<WorkflowService>());
         Assert.NotNull(provider.GetRequiredService<IIndexBuilder>());
         Assert.NotNull(provider.GetRequiredService<IFileCreatedDateUpdater>());
         Assert.Equal(3, provider.GetRequiredService<IOptions<OrganizerOptions>>().Value.MaxDegreeOfParallelism);

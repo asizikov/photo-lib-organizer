@@ -2,11 +2,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace Organizer.Application.Persistence;
 
-internal sealed class SqliteDatabase(IServiceScopeFactory scopeFactory) : IHostedLifecycleService
+internal sealed class SqliteDatabase(IServiceScopeFactory scopeFactory)
 {
     internal static string GetConnectionString(IConfiguration configuration) =>
         configuration.GetConnectionString("PhotolibOrganizerDb") ?? new SqliteConnectionStringBuilder
@@ -15,7 +14,7 @@ internal sealed class SqliteDatabase(IServiceScopeFactory scopeFactory) : IHoste
             DefaultTimeout = 30
         }.ToString();
 
-    public async Task StartingAsync(CancellationToken cancellationToken)
+    public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database;
@@ -31,10 +30,4 @@ internal sealed class SqliteDatabase(IServiceScopeFactory scopeFactory) : IHoste
             throw new InvalidOperationException($"The photo index requires WAL journal mode, but SQLite returned '{mode}'.");
         }
     }
-
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

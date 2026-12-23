@@ -85,7 +85,7 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
 
         Directory.Delete(_photos, recursive: true);
 
-        Assert.Equal(IndexRunResult.Empty, await BuildIndexAsync());
+        Assert.Equal(IndexRunResult.Empty with { UnreadableDirectories = 1 }, await BuildIndexAsync());
         Assert.NotNull(await GetRowAsync(file));
     }
 
@@ -105,7 +105,8 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
         await File.AppendAllTextAsync(failing, " changed");
         _extractor.FailingPath = failing;
 
-        Assert.Equal(new IndexRunResult(0, 0, 0, Failed: 1, Pruned: 0), await BuildIndexAsync());
+        Assert.Equal(new IndexRunResult(0, 0, 0, Failed: 1, Pruned: 0) { UnreadableDirectories = 1 },
+            await BuildIndexAsync());
         Assert.NotNull(await GetRowAsync(locked));
         Assert.NotNull(await GetRowAsync(failing));
     }

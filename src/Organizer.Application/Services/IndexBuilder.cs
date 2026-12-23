@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Organizer.Application.Configuration;
+using Organizer.Domain.Entities;
 
 namespace Organizer.Application.Services;
 
@@ -10,11 +11,14 @@ public record IndexRunResult(long New, long Updated, long Unchanged, long Failed
     public static readonly IndexRunResult Empty = new(0, 0, 0, 0, 0);
 
     public long Processed => New + Updated + Unchanged + Failed;
+    public int UnreadableDirectories { get; init; }
 }
 
 public interface IIndexBuilder
 {
     Task<IndexRunResult> BuildIndexAsync(IReadOnlyList<string> sourceDirectories, CancellationToken stoppingToken);
+    Task<IndexRunResult> PreviewAsync(IReadOnlyList<string> sourceDirectories, bool databaseExists,
+        Dictionary<string, PhotoFile?>? changes, CancellationToken stoppingToken);
 }
 
 public class IndexBuilder(
@@ -34,8 +38,15 @@ public class IndexBuilder(
     private readonly ILogger<IndexBuilder> logger = logger;
     private readonly IOptions<OrganizerOptions> options = options;
 
-    public async Task<IndexRunResult> BuildIndexAsync(IReadOnlyList<string> sourceDirectories,
-        CancellationToken stoppingToken)
+    public Task<IndexRunResult> BuildIndexAsync(IReadOnlyList<string> sourceDirectories, CancellationToken stoppingToken) =>
+        RunAsync(sourceDirectories, dryRun: false, databaseExists: true, changes: null, stoppingToken);
+
+    public Task<IndexRunResult> PreviewAsync(IReadOnlyList<string> sourceDirectories, bool databaseExists,
+        Dictionary<string, PhotoFile?>? changes, CancellationToken stoppingToken) =>
+        RunAsync(sourceDirectories, dryRun: true, databaseExists, changes, stoppingToken);
+
+    private async Task<IndexRunResult> RunAsync(IReadOnlyList<string> sourceDirectories, bool dryRun, bool databaseExists,
+        Dictionary<string, PhotoFile?>? changes, CancellationToken stoppingToken)
     {
         stoppingToken.ThrowIfCancellationRequested();
         var roots = new List<string>();
@@ -57,12 +68,13 @@ public class IndexBuilder(
 
         if (roots.Count == 0)
         {
-            return IndexRunResult.Empty;
+            return IndexRunResult.Empty with { UnreadableDirectories = unreadableDirectories.Count };
         }
 
-        Dictionary<string, StoredFileState> index;
-        await using (var scope = scopeFactory.CreateAsyncScope())
+        Dictionary<string, StoredFileState> index = new(StringComparer.Ordinal);
+        if (databaseExists)
         {
+            await using var scope = scopeFactory.CreateAsyncScope();
             index = await scope.ServiceProvider.GetRequiredService<IPhotoFileStore>().LoadIndexAsync(stoppingToken);
         }
 
@@ -90,11 +102,17 @@ public class IndexBuilder(
             }),
             async (batch, token) =>
             {
-                await using var scope = scopeFactory.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<IPhotoFileStore>().SaveBatchAsync(batch, token);
+                if (!dryRun)
+                {
+                    await using var scope = scopeFactory.CreateAsyncScope();
+                    await scope.ServiceProvider.GetRequiredService<IPhotoFileStore>().SaveBatchAsync(batch, token);
+                }
+
                 foreach (var write in batch)
                 {
                     Interlocked.Increment(ref counts[(int)(write.IsNew ? IndexOutcome.New : IndexOutcome.Updated)]);
+                    if (changes is not null)
+                        changes[write.File.FilePath] = write.File;
                 }
             },
             (write, ex) =>
@@ -105,13 +123,20 @@ public class IndexBuilder(
             options.Value.WriteBatchSize,
             stoppingToken);
 
-        var pruned = await PruneAsync(roots, index, seenPaths, unreadableDirectories, stoppingToken);
+        var stale = FindStaleEntries(roots, index, seenPaths, unreadableDirectories);
+        if (changes is not null)
+        {
+            foreach (var path in stale.Keys)
+                changes[path] = null;
+        }
+
+        var pruned = dryRun ? stale.Count : await PruneAsync(stale.Values, stoppingToken);
         return new IndexRunResult(
             counts[(int)IndexOutcome.New],
             counts[(int)IndexOutcome.Updated],
             counts[(int)IndexOutcome.Unchanged],
             counts[(int)IndexOutcome.Failed],
-            pruned);
+            pruned) { UnreadableDirectories = unreadableDirectories.Count };
     }
 
     // Parallel.ForEachAsync pulls from the source enumerator under a lock, so the collections are written serially.
@@ -156,18 +181,21 @@ public class IndexBuilder(
         }
     }
 
-    private async Task<long> PruneAsync(IReadOnlyList<string> roots, Dictionary<string, StoredFileState> index,
-        HashSet<string> seenPaths, List<string> unreadableDirectories, CancellationToken stoppingToken)
+    private static Dictionary<string, Guid> FindStaleEntries(IReadOnlyList<string> roots,
+        Dictionary<string, StoredFileState> index, HashSet<string> seenPaths, List<string> unreadableDirectories)
     {
         var rootPrefixes = roots.Select(ToDirectoryPrefix).ToArray();
         var excludedPrefixes = unreadableDirectories.Select(ToDirectoryPrefix).ToArray();
-        var staleIds = index
+        return index
             .Where(entry => !seenPaths.Contains(entry.Key)
                             && rootPrefixes.Any(prefix => entry.Key.StartsWith(prefix, StringComparison.Ordinal))
                             && !excludedPrefixes.Any(prefix => entry.Key.StartsWith(prefix, StringComparison.Ordinal)))
-            .Select(entry => entry.Value.Id)
-            .ToArray();
-        if (staleIds.Length == 0)
+            .ToDictionary(entry => entry.Key, entry => entry.Value.Id, StringComparer.Ordinal);
+    }
+
+    private async Task<long> PruneAsync(IReadOnlyCollection<Guid> staleIds, CancellationToken stoppingToken)
+    {
+        if (staleIds.Count == 0)
         {
             return 0;
         }
@@ -177,7 +205,7 @@ public class IndexBuilder(
     }
 
     private static string ToDirectoryPrefix(string directory) =>
-        Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
+        Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
 
     private async Task<IndexedFile> ProcessFileAsync(string filePath, StoredFileState? stored,
         CancellationToken stoppingToken)
