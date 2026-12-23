@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using Microsoft.Data.Sqlite;
 using Organizer.Application.Configuration;
 
@@ -91,7 +92,150 @@ public sealed class OrganizerCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Duplicates_WithPendingWal_FailsWithoutTouchingIndexOrSidecars()
+    public async Task Duplicates_HtmlGroupsCopiesAndEncodesIndexedData()
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        const string hostileHash = "<script>&\"'";
+        var hostilePath = Path.Combine(photos.FullName, "<script> & \"' .jpg");
+        await SeedIndexAsync(
+            (hostileHash, 1200, hostilePath), (hostileHash, 1200, Path.Combine(photos.FullName, "large.jpg")),
+            (hostileHash, 1300, Path.Combine(photos.FullName, "nested", "large.jpg")),
+            ("small", 40, Path.Combine(photos.FullName, "small1.jpg")), ("small", 40, Path.Combine(photos.FullName, "small2.jpg")),
+            ("unknown", null, Path.Combine(photos.FullName, "unknown1.jpg")), ("unknown", 200, Path.Combine(photos.FullName, "unknown2.jpg")),
+            ("unique", 500, Path.Combine(photos.FullName, "unique.jpg")),
+            (null, 400, Path.Combine(photos.FullName, "unhashed1.jpg")), (null, 400, Path.Combine(photos.FullName, "unhashed2.jpg")));
+        var before = DatabaseSnapshot();
+        const string outputName = "duplicate photos.html";
+
+        var result = await RunAsync("duplicates", "--html", outputName);
+
+        AssertSuccess(result);
+        var outputPath = Path.Combine(_temp.FullName, outputName);
+        Assert.Contains("Wrote duplicates report to ", result.Output);
+        var html = await File.ReadAllTextAsync(outputPath, _timeout.Token);
+        Assert.Contains("<dt>Duplicate groups</dt><dd>3</dd>", html);
+        Assert.Contains("<dt>Files in duplicate groups</dt><dd>7</dd>", html);
+        Assert.Contains("<dt>Extra copies</dt><dd>4</dd>", html);
+        Assert.Contains("<dt>Known reclaimable space</dt><dd>2,440 bytes</dd>", html);
+        var sections = html.Split("<section>", StringSplitOptions.None);
+        Assert.Equal(4, sections.Length);
+        Assert.Contains("Hash: <code>&lt;script&gt;&amp;&quot;&#x27;</code>", sections[1]);
+        Assert.Contains("3 copies; reclaimable space (wasted bytes): 2,400 bytes", sections[1]);
+        var folder = HtmlEncoder.Default.Encode(photos.FullName + Path.DirectorySeparatorChar);
+        Assert.Contains(
+            $"<code>{folder}&lt;script&gt; &amp; &quot;&#x27; .jpg</code></td><td class=\"size\">1,200 bytes</td>",
+            sections[1]);
+        Assert.Contains(HtmlEncoder.Default.Encode(Path.Combine(photos.FullName, "nested", "large.jpg")), sections[1]);
+        Assert.Contains("Hash: <code>small</code>", sections[2]);
+        Assert.Contains("2 copies; reclaimable space (wasted bytes): 40 bytes", sections[2]);
+        Assert.Contains("Hash: <code>unknown</code>", sections[3]);
+        Assert.Contains("2 copies; reclaimable space (wasted bytes): Unknown", sections[3]);
+        Assert.Contains("<td class=\"size\">Unknown</td>", sections[3]);
+        Assert.Contains("Groups with unknown sizes are excluded", html);
+        Assert.DoesNotContain("<script", html);
+        Assert.DoesNotContain("unique.jpg", html);
+        Assert.DoesNotContain("unhashed", html);
+        Assert.Equal(before, DatabaseSnapshot());
+    }
+
+    [Fact]
+    public async Task Duplicates_HtmlWithNoMatchesWritesEmptyReport()
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        WritePhoto(photos, "one.jpg");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        var report = Path.Combine(_temp.FullName, "empty.html");
+
+        AssertSuccess(await RunAsync("duplicates", "--html", report));
+
+        var html = await File.ReadAllTextAsync(report, _timeout.Token);
+        Assert.Contains("<dt>Duplicate groups</dt><dd>0</dd>", html);
+        Assert.Contains("<dt>Known reclaimable space</dt><dd>0 bytes</dd>", html);
+        Assert.Contains("No duplicates found.", html);
+        Assert.DoesNotContain("<section>", html);
+    }
+
+    [Fact]
+    public async Task Duplicates_HtmlReplacesPreviousReportWithCurrentResults()
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        WritePhoto(photos, "one.jpg");
+        var duplicate = WritePhoto(photos, "duplicate.jpg");
+        var report = Path.Combine(_temp.FullName, "report.html");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        AssertSuccess(await RunAsync("duplicates", "--html", report));
+        Assert.Contains("duplicate.jpg", await File.ReadAllTextAsync(report, _timeout.Token));
+        File.Delete(duplicate);
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        var before = DatabaseSnapshot();
+
+        AssertSuccess(await RunAsync("duplicates", "--html", report));
+
+        var html = await File.ReadAllTextAsync(report, _timeout.Token);
+        Assert.Contains("No duplicates found.", html);
+        Assert.DoesNotContain("duplicate.jpg", html);
+        Assert.Equal(before, DatabaseSnapshot());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Duplicates_HtmlRefusesOtherFilesAndDirectories(bool directory)
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        var destination = Path.Combine(_temp.FullName, "not-a-report.html");
+        const string unrelatedHtml = "<!doctype html><html><head><title>Unrelated page</title></head><body>Keep this file and all its contents unchanged.</body></html>";
+        if (directory)
+            Directory.CreateDirectory(destination);
+        else
+            await File.WriteAllTextAsync(destination, unrelatedHtml, _timeout.Token);
+
+        var result = await RunAsync("duplicates", "--html", destination);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(directory ? "destination is a directory" : "not an existing duplicates report", result.Error);
+        if (directory)
+            Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+        else
+            Assert.Equal(unrelatedHtml, await File.ReadAllTextAsync(destination, _timeout.Token));
+        Assert.Empty(_temp.GetFiles(".duplicates-*.tmp"));
+    }
+
+    [Fact]
+    public async Task Duplicates_HtmlRejectsDryRunWithoutCreatingFiles()
+    {
+        var result = await RunAsync("--dry-run", "duplicates", "--html", "report.html");
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("--html cannot be combined with --dry-run", result.Error);
+        Assert.Empty(_temp.GetFiles());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("-wal")]
+    [InlineData("-shm")]
+    [InlineData("-journal")]
+    public async Task Duplicates_HtmlCannotWriteToIndexOrSidecar(string suffix)
+    {
+        var photos = _temp.CreateSubdirectory("photos");
+        AssertSuccess(await RunAsync("index", photos.FullName));
+        var before = DatabaseSnapshot();
+
+        var result = await RunAsync("duplicates", "--html", DatabasePath + suffix);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(suffix.Length == 0 ? "cannot replace the SQLite index" : "SQLite sidecar filename", result.Error);
+        Assert.Equal(before, DatabaseSnapshot());
+        Assert.Empty(_temp.GetFiles(".duplicates-*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Duplicates_WithPendingWal_FailsWithoutTouchingIndexOrSidecars(bool html)
     {
         var photos = _temp.CreateSubdirectory("photos");
         WritePhoto(photos, "one.jpg");
@@ -104,11 +248,23 @@ public sealed class OrganizerCliTests : IDisposable
         var before = DatabaseSnapshot();
         Assert.Contains(before, file => file.Name.EndsWith("-wal", StringComparison.Ordinal));
 
-        var result = await RunAsync("duplicates");
+        var result = await RunAsync(html ? ["duplicates", "--html", "report.html"] : ["duplicates"]);
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("pending journal or WAL", result.Error);
         Assert.Equal(before, DatabaseSnapshot());
+        Assert.False(File.Exists(Path.Combine(_temp.FullName, "report.html")));
+    }
+
+    [Fact]
+    public async Task Duplicates_HtmlRequiresAPath()
+    {
+        var result = await RunAsync("duplicates", "--html");
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("--html", result.Error);
+        Assert.DoesNotContain("Run index first", result.Error);
+        Assert.Empty(_temp.GetFiles());
     }
 
     [Theory]
@@ -126,6 +282,31 @@ public sealed class OrganizerCliTests : IDisposable
 
     private Task<(int ExitCode, string Output, string Error)> RunAsync(params string[] args) =>
         SqliteWorkflowTests.RunCliAsync(_temp.FullName, ConnectionString, _timeout.Token, args);
+
+    private async Task SeedIndexAsync(params (string? Hash, long? Size, string Path)[] files)
+    {
+        await using var connection = new SqliteConnection(ConnectionString);
+        await connection.OpenAsync(_timeout.Token);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO PhotoFiles (Id, FileName, FileExtension, FilePath, FileSize, Hash)
+            VALUES ($id, $name, '.jpg', $path, $size, $hash)
+            """;
+        var idParameter = command.Parameters.Add("$id", SqliteType.Text);
+        var nameParameter = command.Parameters.Add("$name", SqliteType.Text);
+        var pathParameter = command.Parameters.Add("$path", SqliteType.Text);
+        var sizeParameter = command.Parameters.Add("$size", SqliteType.Integer);
+        var hashParameter = command.Parameters.Add("$hash", SqliteType.Text);
+        foreach (var file in files)
+        {
+            idParameter.Value = Guid.NewGuid();
+            nameParameter.Value = Path.GetFileName(file.Path);
+            pathParameter.Value = file.Path;
+            sizeParameter.Value = (object?)file.Size ?? DBNull.Value;
+            hashParameter.Value = (object?)file.Hash ?? DBNull.Value;
+            await command.ExecuteNonQueryAsync(_timeout.Token);
+        }
+    }
 
     private static void AssertSuccess((int ExitCode, string Output, string Error) result) =>
         Assert.True(result.ExitCode == 0, result.Output + result.Error);

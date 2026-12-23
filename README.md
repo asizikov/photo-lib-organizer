@@ -32,11 +32,12 @@ dotnet run -- --help
 dotnet run -- index /path/to/test-photos --dry-run
 dotnet run -- index /path/to/test-photos
 dotnet run -- duplicates
+dotnet run -- duplicates --html /path/to/duplicates.html
 dotnet run -- fix-dates --dry-run
 dotnet run -- fix-dates
 ```
 
-`index [dirs...]` only updates the index. If you supply directories, they replace the configured list for that run. `duplicates` reads the index and prints each matching hash, copy count, and the size and path of each copy. `fix-dates` uses the dates already stored in the index.
+`index [dirs...]` only updates the index. If you supply directories, they replace the configured list for that run. `fix-dates` uses the dates already stored in the index.
 
 Without a command, the organizer indexes the configured directories and then fixes dates. Use double underscores for environment variables and a zero-based index for each directory:
 
@@ -44,7 +45,7 @@ Without a command, the organizer indexes the configured directories and then fix
 AppConfiguration__OrganizerConfiguration__DirectoriesToProcess__0=/path/to/test-photos dotnet run
 ```
 
-`--dry-run` works before or after a command. Index previews report new, updated and pruned counts without creating or updating the database. Date previews list each path and its target creation date. With no command, `--dry-run` previews date fixes against the would-be index, including newly discovered files. `duplicates` is always read-only.
+`--dry-run` works before or after a command. Index previews report new, updated and pruned counts without creating or updating the database. Date previews list each path and its target creation date. With no command, `--dry-run` previews date fixes against the would-be index, including newly discovered files. `duplicates` always leaves the index and photos unchanged; `--html` cannot be combined with `--dry-run` because it writes a report file.
 
 Help exits successfully without opening the index. Invalid commands, invalid input, and processing failures return a nonzero exit code; recoverable per-file failures do not stop other files from being processed.
 
@@ -81,6 +82,10 @@ dotnet ef migrations has-pending-model-changes
 ```
 
 ## Find duplicates
+
+`duplicates` prints each matching hash, copy count, and the size and path of each copy. Add `--html <path>` to write a self-contained report instead. The destination directory must already exist. Rerunning the command at the same path replaces the previous duplicates report, not other files. The report includes full local photo paths, so review it before sharing.
+
+The report counts all indexed files in duplicate groups and the extra copies beyond one per group. Reclaimable space is the sum of indexed sizes after keeping the largest copy in each group. Groups with missing sizes show unknown reclaimable space and are excluded from the total.
 
 From the repository root, use the optional `sqlite3` CLI to list all paths in each matching hash group. `query_only` prevents data changes while allowing SQLite to manage its WAL sidecars:
 
