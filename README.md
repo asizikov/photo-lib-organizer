@@ -77,7 +77,7 @@ dotnet run --project src/Organizer.Web -- --urls http://localhost:5180 --Connect
 
 Open <http://localhost:5180>. **Summary** shows the number of indexed files, duplicate groups, extra copies and geotagged files. **Duplicates** compares any copy to the first in its hash group, with indexed metadata and available previews.
 
-**Map** fetches at most 96 clusters per visible area. Zoom in to see up to eight photo previews, then select a preview to open a dismissible gallery without leaving the map. The gallery shows 20 files per page and loads previews as you scroll within it. JPEG, PNG and WebP previews use the browser's image decoder. HEIC and HEIF previews use a WebAssembly decoder loaded from jsDelivr; photos are decoded locally and never sent to the CDN.
+**Map** fetches at most 96 clusters per visible area. Zoom in to see up to eight photo previews, then select a preview to open a dismissible gallery without leaving the map. The gallery shows 20 files per page with the date taken and saved location, and loads previews as you scroll within it. JPEG, PNG and WebP previews use the browser's image decoder. HEIC and HEIF previews use a WebAssembly decoder loaded from jsDelivr; photos are decoded locally and never sent to the CDN.
 
 The dashboard is intended for local use with a trusted index and only accepts loopback requests. SQLite opens the database read-only, but WAL mode can use sidecar files. The map requires internet access for Leaflet and OpenStreetMap tiles; tile requests reveal the map area being viewed to OpenStreetMap, but do not include the indexed photos or metadata.
 
