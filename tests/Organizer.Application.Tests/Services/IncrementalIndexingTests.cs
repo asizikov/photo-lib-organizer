@@ -78,6 +78,39 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Rerun_PrunesLegacyNonPhotoRowsWithoutReadingOrDeletingTheirFiles()
+    {
+        var photo = CreateFile("photo.JPG");
+        var cache = Path.Combine(_photos, "thumbnail.ithmb");
+        await File.WriteAllTextAsync(cache, "cache");
+        await WithContextAsync(async context =>
+        {
+            context.PhotoFiles.Add(new PhotoFile
+            {
+                FilePath = cache,
+                FileName = Path.GetFileName(cache),
+                FileExtension = Path.GetExtension(cache)
+            });
+            await context.SaveChangesAsync();
+        });
+
+        var changes = new Dictionary<string, PhotoFile?>(StringComparer.Ordinal);
+        var preview = await CreateBuilder().PreviewAsync([_photos], databaseExists: true, changes, CancellationToken.None);
+
+        Assert.Equal(new IndexRunResult(New: 1, 0, 0, 0, Pruned: 1), preview);
+        Assert.Equal([photo], _extractor.Paths);
+        Assert.Null(changes[cache]);
+        Assert.NotNull(await GetRowAsync(cache));
+
+        _extractor.Reset();
+        Assert.Equal(preview, await BuildIndexAsync());
+        Assert.Equal([photo], _extractor.Paths);
+        Assert.Null(await GetRowAsync(cache));
+        Assert.NotNull(await GetRowAsync(photo));
+        Assert.True(File.Exists(cache));
+    }
+
+    [Fact]
     public async Task MissingRoot_IsNotPruned()
     {
         var file = CreateFile("photo.jpg");
@@ -202,9 +235,11 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
 
     private Task<IndexRunResult> BuildIndexAsync(string? root = null, int batchSize = 500,
         CancellationToken token = default) =>
-        new IndexBuilder(_provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<IndexBuilder>.Instance,
-                Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 4, WriteBatchSize = batchSize }))
-            .BuildIndexAsync([root ?? _photos], token);
+        CreateBuilder(batchSize).BuildIndexAsync([root ?? _photos], token);
+
+    private IndexBuilder CreateBuilder(int batchSize = 500) =>
+        new(_provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<IndexBuilder>.Instance,
+            Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 4, WriteBatchSize = batchSize }));
 
     private async Task<int> CountRowsAsync()
     {
