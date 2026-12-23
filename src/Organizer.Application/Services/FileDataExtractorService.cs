@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+﻿using System.Collections.Frozen;
+using System.Globalization;
 using System.Security.Cryptography;
 using MetadataExtractor;
 using MetadataExtractor.Formats.Exif;
@@ -9,18 +10,16 @@ namespace Organizer.Application.Services;
 
 public class FileDataExtractorService : IFileDataExtractorService
 {
+    private static readonly FrozenSet<string> KnownPhotoExtensions =
+        new[] { ".jpg", ".jpeg", ".heic", ".png" }.ToFrozenSet(StringComparer.Ordinal);
+
     private readonly IFileNameParser fileNameParser;
     private readonly ILogger<FileDataExtractorService> logger;
-    private readonly HashSet<string> knownPhotoExtensions = new();
 
     public FileDataExtractorService(IFileNameParser fileNameParser, ILogger<FileDataExtractorService> logger)
     {
         this.fileNameParser = fileNameParser;
         this.logger = logger;
-        knownPhotoExtensions.Add(".jpg");
-        knownPhotoExtensions.Add(".jpeg");
-        knownPhotoExtensions.Add(".heic");
-        knownPhotoExtensions.Add(".png");
     }
 
     public async Task<PhotoFile> ExtractFileDataAsync(string filePath, CancellationToken cancellationToken)
@@ -36,9 +35,9 @@ public class FileDataExtractorService : IFileDataExtractorService
             FileCreated = fileInfo.CreationTime,
         };
 
-        if (knownPhotoExtensions.Contains(fileInfo.Extension.ToLower()))
+        if (KnownPhotoExtensions.Contains(fileInfo.Extension.ToLower()))
         {
-            // extract date from exif data
+            // Extract date from EXIF data
             try
             {
                 await using var fileStream = fileInfo.OpenRead();
