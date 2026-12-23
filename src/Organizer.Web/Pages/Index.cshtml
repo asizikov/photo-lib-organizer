@@ -1,0 +1,25 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Summary";
+    var summary = Model.Summary;
+}
+<p class="eyebrow">Library overview</p>
+<h1>Photo index</h1>
+<p class="lede">See what's indexed, find exact copies, and explore photos by location.</p>
+<dl class="metrics">
+    <div><dt>Indexed files</dt><dd>@summary.Total.ToString("N0")</dd></div>
+    <div><dt>Duplicate groups</dt><dd>@summary.DuplicateGroups.ToString("N0")</dd></div>
+    <div><dt>Extra copies</dt><dd>@summary.ExtraCopies.ToString("N0")</dd></div>
+    <div><dt>Geotagged files</dt><dd>@summary.Geotagged.ToString("N0")</dd></div>
+</dl>
+<div class="tiles">
+    <a asp-page="/Duplicates" class="panel tile">
+        <strong>Compare duplicates →</strong>
+        <span>@summary.DuplicateFiles.ToString("N0") files belong to a matching hash group. Extra copies count every file beyond one per group.</span>
+    </a>
+    <a asp-page="/Map" class="panel tile">
+        <strong>Explore the map →</strong>
+        <span>Zoom from a world view to the files indexed at a location.</span>
+    </a>
+</div>

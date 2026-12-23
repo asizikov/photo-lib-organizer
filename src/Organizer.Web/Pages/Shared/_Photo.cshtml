@@ -1,0 +1,41 @@
+@model PhotoComparison
+@{
+    var file = Model.File;
+}
+<article class="panel photo">
+    <div class="preview">
+        @if (Model.RequiresHeifDecoder)
+        {
+            <canvas data-heif-src="/photos/@file.Id/preview" role="img" aria-label="@file.FileName" hidden></canvas>
+            <span role="status">Loading HEIC/HEIF preview…</span>
+            <noscript>HEIC/HEIF previews require JavaScript.</noscript>
+        }
+        else if (Model.PreviewContentType is not null)
+        {
+            <img src="/photos/@file.Id/preview" alt="Preview unavailable for @file.FileName" decoding="async">
+        }
+        else
+        {
+            <span>Preview unavailable</span>
+        }
+    </div>
+    <div class="photo-info">
+        <h3>@file.FileName</h3>
+        <dl>
+            <dt>Size</dt><dd>@(file.FileSize is { } size ? $"{size:N0} bytes" : "Unknown")</dd>
+            <dt>Resolution</dt><dd>@(Model.Resolution ?? "Unknown")</dd>
+            <dt>Type</dt><dd>@(string.IsNullOrEmpty(file.FileExtension) ? "Unknown" : file.FileExtension)</dd>
+            <dt>Location</dt><dd>@(file.Location ?? "Unknown")</dd>
+            <dt>GPS</dt><dd>@(file.Latitude is { } latitude && file.Longitude is { } longitude
+                ? FormattableString.Invariant($"{latitude:F5}, {longitude:F5}") : "Unknown")</dd>
+            <dt>Taken</dt><dd>@(file.PhotoTaken?.ToString("yyyy-MM-dd HH:mm:ss") ?? "Unknown")</dd>
+            <dt>Created</dt><dd>@(file.FileCreated?.ToString("yyyy-MM-dd HH:mm:ss") ?? "Unknown")</dd>
+            <dt>Modified (UTC)</dt><dd>@(file.LastWriteTimeUtc?.ToString("yyyy-MM-dd HH:mm:ss") ?? "Unknown")</dd>
+            <dt>Path</dt><dd>@file.FilePath</dd>
+        </dl>
+        @if (!string.IsNullOrWhiteSpace(file.FileDescription))
+        {
+            <p>@file.FileDescription</p>
+        }
+    </div>
+</article>
