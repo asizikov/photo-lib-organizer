@@ -25,13 +25,13 @@ public class WorkflowServiceTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_BuildsIndexForEachDirectory()
+    public async Task ExecuteAsync_BuildsIndexForAllDirectoriesInOneRun()
     {
         // Arrange
         using var service = CreateService(["/photos/dir1", "/photos/dir2"]);
 
         _indexBuilder
-            .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.BuildIndexAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new IndexRunResult(1, 0, 0, 0, 0));
         _dateUpdater
             .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
@@ -45,10 +45,8 @@ public class WorkflowServiceTests
 
         // Assert
         _indexBuilder.Verify(
-            x => x.BuildIndexAsync("/photos/dir1", It.IsAny<CancellationToken>()),
-            Times.Once);
-        _indexBuilder.Verify(
-            x => x.BuildIndexAsync("/photos/dir2", It.IsAny<CancellationToken>()),
+            x => x.BuildIndexAsync(It.Is<IReadOnlyList<string>>(dirs => dirs.SequenceEqual(new[] { "/photos/dir1", "/photos/dir2" })),
+                It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -59,7 +57,7 @@ public class WorkflowServiceTests
         using var service = CreateService(["/photos/dir1"]);
 
         _indexBuilder
-            .Setup(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.BuildIndexAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new IndexRunResult(1, 0, 0, 0, 0));
         _dateUpdater
             .Setup(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()))
@@ -114,7 +112,7 @@ public class WorkflowServiceTests
         await service.ExecuteTask!;
 
         // Assert
-        _indexBuilder.Verify(x => x.BuildIndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _indexBuilder.Verify(x => x.BuildIndexAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Never);
         _dateUpdater.Verify(x => x.UpdateFileCreatedDatesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _hostApplicationLifetime.Verify(x => x.StopApplication(), Times.Once);
     }

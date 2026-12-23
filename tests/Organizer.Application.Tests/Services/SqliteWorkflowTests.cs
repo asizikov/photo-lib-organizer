@@ -76,7 +76,8 @@ public class SqliteWorkflowTests
                 Latitude = 12.123456789,
                 Longitude = -98.987654321
             };
-            Assert.NotEqual(original.Id, await store.CreateOrUpdateAsync(distinct, timeout.Token));
+            await store.SaveBatchAsync([new PhotoFileWrite(distinct, IsNew: true)], timeout.Token);
+            Assert.NotEqual(original.Id, distinct.Id);
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var persisted = await context.PhotoFiles.AsNoTracking().SingleAsync(row => row.FilePath == distinctPath, timeout.Token);
             Assert.Equal(distinct.Id, persisted.Id);

@@ -26,6 +26,7 @@ public static class ServiceCollectionExtensions
         services.AddOptions<OrganizerOptions>()
             .Bind(contextConfiguration.GetSection(OrganizerOptions.Key))
             .Validate(options => options.MaxDegreeOfParallelism > 0, "MaxDegreeOfParallelism must be greater than zero.")
+            .Validate(options => options.WriteBatchSize > 0, "WriteBatchSize must be greater than zero.")
             .Validate(options => options.DirectoriesToProcess.All(path => !string.IsNullOrWhiteSpace(path)),
                 "DirectoriesToProcess must not contain blank paths. Configure a photo directory before running.")
             .ValidateOnStart();

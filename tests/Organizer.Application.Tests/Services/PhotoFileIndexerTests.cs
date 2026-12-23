@@ -8,7 +8,6 @@ namespace Organizer.Application.Tests.Services;
 public sealed class PhotoFileIndexerTests : IDisposable
 {
     private readonly Mock<IFileDataExtractorService> _fileDataExtractorService = new();
-    private readonly Mock<IPhotoFileStore> _store = new();
     private readonly Mock<ILogger<PhotoFileIndexer>> _logger = new();
     private readonly PhotoFileIndexer _sut;
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("photolib-indexer-");
@@ -16,10 +15,7 @@ public sealed class PhotoFileIndexerTests : IDisposable
 
     public PhotoFileIndexerTests()
     {
-        _sut = new PhotoFileIndexer(
-            _fileDataExtractorService.Object,
-            _logger.Object,
-            _store.Object);
+        _sut = new PhotoFileIndexer(_fileDataExtractorService.Object, _logger.Object);
         _filePath = Path.Combine(_root.FullName, "test.jpg");
         File.WriteAllText(_filePath, "content");
     }
@@ -27,39 +23,37 @@ public sealed class PhotoFileIndexerTests : IDisposable
     public void Dispose() => _root.Delete(recursive: true);
 
     [Fact]
-    public async Task IndexFileAsync_NewFile_ExtractsAndSavesFileDataWithLastWriteTime()
+    public async Task IndexFileAsync_NewFile_ReturnsExtractedEntityWithLastWriteTime()
     {
-        var photoFile = new PhotoFile { FileName = "test.jpg", FilePath = _filePath };
-        SetupExtraction(photoFile);
+        var photoFile = SetupExtraction();
 
-        var result = await _sut.IndexFileAsync(_filePath, CancellationToken.None);
+        var result = await _sut.IndexFileAsync(_filePath, null, CancellationToken.None);
 
-        Assert.Equal(IndexOutcome.New, result);
+        Assert.Equal(new IndexedFile(IndexOutcome.New, photoFile), result);
         Assert.Equal(File.GetLastWriteTimeUtc(_filePath), photoFile.LastWriteTimeUtc);
-        _store.Verify(x => x.CreateOrUpdateAsync(photoFile, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task IndexFileAsync_UnchangedFile_SkipsExtractionAndSave()
+    public async Task IndexFileAsync_UnchangedFile_SkipsExtraction()
     {
-        SetupStoredState(new FileInfo(_filePath).Length, File.GetLastWriteTimeUtc(_filePath));
+        var stored = new StoredFileState(Guid.NewGuid(), new FileInfo(_filePath).Length, File.GetLastWriteTimeUtc(_filePath));
 
-        var result = await _sut.IndexFileAsync(_filePath, CancellationToken.None);
+        var result = await _sut.IndexFileAsync(_filePath, stored, CancellationToken.None);
 
-        Assert.Equal(IndexOutcome.Unchanged, result);
+        Assert.Equal(new IndexedFile(IndexOutcome.Unchanged), result);
         _fileDataExtractorService.Verify(x => x.ExtractFileDataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _store.Verify(x => x.CreateOrUpdateAsync(It.IsAny<PhotoFile>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     public static TheoryData<string> ChangedStates => ["size", "lastWrite", "missingLastWrite"];
 
     [Theory]
     [MemberData(nameof(ChangedStates))]
-    public async Task IndexFileAsync_ChangedOrNotBackfilledFile_IsReindexed(string change)
+    public async Task IndexFileAsync_ChangedOrNotBackfilledFile_ReturnsUpdatedEntityWithStoredId(string change)
     {
         var size = new FileInfo(_filePath).Length;
         var lastWrite = File.GetLastWriteTimeUtc(_filePath);
-        SetupStoredState(
+        var stored = new StoredFileState(
+            Guid.NewGuid(),
             change == "size" ? size + 1 : size,
             change switch
             {
@@ -67,49 +61,33 @@ public sealed class PhotoFileIndexerTests : IDisposable
                 "missingLastWrite" => null,
                 _ => lastWrite
             });
-        var photoFile = new PhotoFile { FileName = "test.jpg", FilePath = _filePath };
-        SetupExtraction(photoFile);
+        var photoFile = SetupExtraction();
 
-        var result = await _sut.IndexFileAsync(_filePath, CancellationToken.None);
+        var result = await _sut.IndexFileAsync(_filePath, stored, CancellationToken.None);
 
-        Assert.Equal(IndexOutcome.Updated, result);
+        Assert.Equal(new IndexedFile(IndexOutcome.Updated, photoFile), result);
+        Assert.Equal(stored.Id, photoFile.Id);
         Assert.Equal(lastWrite, photoFile.LastWriteTimeUtc);
-        _fileDataExtractorService.Verify(x => x.ExtractFileDataAsync(_filePath, It.IsAny<CancellationToken>()), Times.Once);
-        _store.Verify(x => x.CreateOrUpdateAsync(photoFile, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task IndexFileAsync_WhenSaveFails_ReturnsFailed()
-    {
-        SetupExtraction(new PhotoFile { FileName = "test.jpg", FilePath = _filePath });
-        _store
-            .Setup(x => x.CreateOrUpdateAsync(It.IsAny<PhotoFile>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new Exception("DB error"));
-
-        var result = await _sut.IndexFileAsync(_filePath, CancellationToken.None);
-
-        Assert.Equal(IndexOutcome.Failed, result);
-    }
-
-    [Fact]
-    public async Task IndexFileAsync_WhenExtractionFails_ReturnsFailedWithoutSaving()
+    public async Task IndexFileAsync_WhenExtractionFails_ReturnsFailed()
     {
         _fileDataExtractorService
             .Setup(x => x.ExtractFileDataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("locked mid-run"));
 
-        var result = await _sut.IndexFileAsync(_filePath, CancellationToken.None);
+        var result = await _sut.IndexFileAsync(_filePath, null, CancellationToken.None);
 
-        Assert.Equal(IndexOutcome.Failed, result);
-        _store.Verify(x => x.CreateOrUpdateAsync(It.IsAny<PhotoFile>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal(new IndexedFile(IndexOutcome.Failed), result);
     }
 
     [Fact]
     public async Task IndexFileAsync_WhenFileIsGone_ReturnsFailedWithoutExtracting()
     {
-        var result = await _sut.IndexFileAsync(Path.Combine(_root.FullName, "gone.jpg"), CancellationToken.None);
+        var result = await _sut.IndexFileAsync(Path.Combine(_root.FullName, "gone.jpg"), null, CancellationToken.None);
 
-        Assert.Equal(IndexOutcome.Failed, result);
+        Assert.Equal(IndexOutcome.Failed, result.Outcome);
         _fileDataExtractorService.Verify(x => x.ExtractFileDataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -122,37 +100,15 @@ public sealed class PhotoFileIndexerTests : IDisposable
             .Setup(x => x.ExtractFileDataAsync(It.IsAny<string>(), cts.Token))
             .ThrowsAsync(new OperationCanceledException(cts.Token));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _sut.IndexFileAsync(_filePath, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _sut.IndexFileAsync(_filePath, null, cts.Token));
     }
 
-    [Fact]
-    public async Task IndexFileAsync_PassesCancellationTokenToExtractorAndStore()
+    private PhotoFile SetupExtraction()
     {
-        using var cts = new CancellationTokenSource();
-        var token = cts.Token;
         var photoFile = new PhotoFile { FileName = "test.jpg", FilePath = _filePath };
-        _fileDataExtractorService.Setup(x => x.ExtractFileDataAsync(_filePath, token)).ReturnsAsync(photoFile);
-        _store.Setup(x => x.CreateOrUpdateAsync(photoFile, token)).ReturnsAsync(Guid.NewGuid());
-
-        await _sut.IndexFileAsync(_filePath, token);
-
-        _store.Verify(x => x.FindStateAsync(_filePath, token), Times.Once);
-        _fileDataExtractorService.Verify(x => x.ExtractFileDataAsync(_filePath, token), Times.Once);
-        _store.Verify(x => x.CreateOrUpdateAsync(photoFile, token), Times.Once);
-    }
-
-    private void SetupExtraction(PhotoFile photoFile)
-    {
         _fileDataExtractorService
             .Setup(x => x.ExtractFileDataAsync(_filePath, It.IsAny<CancellationToken>()))
             .ReturnsAsync(photoFile);
-        _store
-            .Setup(x => x.CreateOrUpdateAsync(photoFile, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Guid.NewGuid());
+        return photoFile;
     }
-
-    private void SetupStoredState(long? size, DateTime? lastWriteTimeUtc) =>
-        _store
-            .Setup(x => x.FindStateAsync(_filePath, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StoredFileState(Guid.NewGuid(), size, lastWriteTimeUtc));
 }

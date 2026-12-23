@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +18,8 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
 {
     private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("photolib-incremental-");
     private readonly CountingExtractor _extractor = new();
+    private readonly RecordingStoreHooks _storeHooks = new();
+    private readonly CancelAfterSaveInterceptor _interceptor = new();
     private ServiceProvider _provider = null!;
     private string _photos = null!;
 
@@ -29,9 +32,10 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
             Pooling = false
         }.ToString();
         _provider = new ServiceCollection()
-            .AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString))
+            .AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString).AddInterceptors(_interceptor))
             .AddSingleton<IFileDataExtractorService>(_extractor)
-            .AddScoped<IPhotoFileStore, PhotoFileStore>()
+            .AddScoped<PhotoFileStore>()
+            .AddScoped<IPhotoFileStore>(sp => new RecordingStore(sp.GetRequiredService<PhotoFileStore>(), _storeHooks))
             .AddScoped<IPhotoFileIndexer, PhotoFileIndexer>()
             .AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>))
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -142,10 +146,71 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
         Assert.Equal(0, _extractor.Calls);
     }
 
-    private Task<IndexRunResult> BuildIndexAsync(string? root = null) =>
+    [Fact]
+    public async Task Writes_AreSavedInBatchesOfTheConfiguredSize()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            CreateFile($"{i}.jpg");
+        }
+
+        Assert.Equal(new IndexRunResult(New: 5, 0, 0, 0, 0), await BuildIndexAsync(batchSize: 2));
+
+        Assert.Equal([1, 2, 2], _storeHooks.BatchSizes.Order());
+        Assert.Equal(5, await CountRowsAsync());
+    }
+
+    [Fact]
+    public async Task OneFailingRow_DoesNotLoseTheRestOfItsBatch()
+    {
+        var paths = Enumerable.Range(0, 4).Select(i => CreateFile($"{i}.jpg")).ToArray();
+        var extractionFailure = CreateFile("unreadable.jpg");
+        _extractor.FailingPath = extractionFailure;
+        _storeHooks.FailWhenBatchContains = paths[1];
+
+        Assert.Equal(new IndexRunResult(New: 3, 0, 0, Failed: 2, 0), await BuildIndexAsync(batchSize: 10));
+
+        Assert.Null(await GetRowAsync(paths[1]));
+        Assert.Null(await GetRowAsync(extractionFailure));
+        foreach (var path in paths.Except([paths[1]]))
+        {
+            Assert.NotNull(await GetRowAsync(path));
+        }
+    }
+
+    [Fact]
+    public async Task CancellationBeforeCommit_RollsBackTheInFlightBatchAndSkipsPruning()
+    {
+        var stale = CreateFile("stale.jpg");
+        await BuildIndexAsync();
+        File.Delete(stale);
+        for (var i = 0; i < 6; i++)
+        {
+            CreateFile($"{i}.jpg");
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        _interceptor.Arm(cancellation, afterSaves: 2);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BuildIndexAsync(batchSize: 2, token: cancellation.Token));
+
+        // Only the first batch committed; the second was saved but cancelled before commit.
+        Assert.Equal(1 + 2, await CountRowsAsync());
+        Assert.NotNull(await GetRowAsync(stale));
+    }
+
+    private Task<IndexRunResult> BuildIndexAsync(string? root = null, int batchSize = 500,
+        CancellationToken token = default) =>
         new IndexBuilder(_provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<IndexBuilder>.Instance,
-                Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 4 }))
-            .BuildIndexAsync(root ?? _photos, CancellationToken.None);
+                Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 4, WriteBatchSize = batchSize }))
+            .BuildIndexAsync([root ?? _photos], token);
+
+    private async Task<int> CountRowsAsync()
+    {
+        var count = 0;
+        await WithContextAsync(async context => count = await context.PhotoFiles.CountAsync());
+        return count;
+    }
 
     private async Task<PhotoFile?> GetRowAsync(string path)
     {
@@ -185,6 +250,56 @@ public sealed class IncrementalIndexingTests : IAsyncLifetime
         foreach (var directory in directories.ToArray())
         {
             File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    private sealed class RecordingStoreHooks
+    {
+        public ConcurrentQueue<int> BatchSizes { get; } = new();
+
+        public string? FailWhenBatchContains { get; set; }
+    }
+
+    private sealed class RecordingStore(PhotoFileStore inner, RecordingStoreHooks hooks) : IPhotoFileStore
+    {
+        public Task<Dictionary<string, StoredFileState>> LoadIndexAsync(CancellationToken cancellationToken) =>
+            inner.LoadIndexAsync(cancellationToken);
+
+        public Task SaveBatchAsync(IReadOnlyList<PhotoFileWrite> writes, CancellationToken cancellationToken)
+        {
+            if (writes.Any(write => write.File.FilePath == hooks.FailWhenBatchContains))
+            {
+                throw new DbUpdateException("simulated constraint failure");
+            }
+
+            hooks.BatchSizes.Enqueue(writes.Count);
+            return inner.SaveBatchAsync(writes, cancellationToken);
+        }
+
+        public Task<int> DeleteAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+            inner.DeleteAsync(ids, cancellationToken);
+    }
+
+    private sealed class CancelAfterSaveInterceptor : SaveChangesInterceptor
+    {
+        private CancellationTokenSource? _cancellation;
+        private int _remaining;
+
+        public void Arm(CancellationTokenSource cancellation, int afterSaves)
+        {
+            _remaining = afterSaves;
+            _cancellation = cancellation;
+        }
+
+        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (_cancellation is not null && Interlocked.Decrement(ref _remaining) == 0)
+            {
+                await _cancellation.CancelAsync();
+            }
+
+            return result;
         }
     }
 
