@@ -21,11 +21,25 @@ From the repository root, build the solution:
 dotnet build
 ```
 
-In `src/Organizer.Application/appsettings.json`, set `ConnectionStrings:PhotolibOrganizerDb` and `AppConfiguration:OrganizerConfiguration:DirectoriesToProcess` for your machine. The organizer can modify file creation dates, so use a test photo directory for the first run. Run from the application directory, where it looks for its settings:
+Run from the application directory. The default photo path is a blank placeholder; override it with a test photo directory on the first run because the organizer can modify file creation dates. Settings load in this order, with later sources taking precedence: `appsettings.json`, `appsettings.{Environment}.json`, user secrets in `Development`, environment variables, then command-line arguments.
 
 ```sh
 cd src/Organizer.Application
-dotnet run
+dotnet run -- --AppConfiguration:OrganizerConfiguration:DirectoriesToProcess:0 /path/to/test-photos
+```
+
+Use double underscores for environment variables and a zero-based index for each directory:
+
+```sh
+AppConfiguration__OrganizerConfiguration__DirectoriesToProcess__0=/path/to/test-photos dotnet run
+```
+
+Override the default SQL Server connection via `ConnectionStrings__PhotolibOrganizerDb` or `--ConnectionStrings:PhotolibOrganizerDb`. For a persistent local override, put the connection string in user secrets rather than in tracked files:
+
+```sh
+dotnet user-secrets set "ConnectionStrings:PhotolibOrganizerDb" "<your SQL Server connection string>"
+dotnet user-secrets set "AppConfiguration:OrganizerConfiguration:DirectoriesToProcess:0" "/path/to/test-photos"
+DOTNET_ENVIRONMENT=Development dotnet run
 ```
 
 `AppConfiguration:OrganizerConfiguration:MaxDegreeOfParallelism` sets the maximum number of files processed concurrently in either phase. It defaults to `10` and must be positive. Compare the elapsed time and files/sec logged for each phase to tune it for your storage. Throughput counts all attempted files, including those skipped after an error.
@@ -42,7 +56,7 @@ Use the same prefix with `dotnet run` for the console app if needed.
 
 ## EF Core migrations
 
-The app project contains the SQL Server context, design-time factory, and existing migrations. With the `dotnet-ef` tool installed, check migration discovery and model parity from the repository root without connecting to SQL Server:
+The app project contains the SQL Server context, design-time factory, and existing migrations. The factory reads the same configuration sources from the working directory and falls back to local SQL Express if no connection string is configured. To forward command-line settings to it, append them after `--` in a `dotnet ef` command. With `dotnet-ef` installed, check migration discovery and model parity from the repository root without connecting to SQL Server:
 
 ```sh
 cd src/Organizer.Application
