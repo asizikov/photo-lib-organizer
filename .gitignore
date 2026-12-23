@@ -14,3 +14,5 @@ TestResults/
 coverage*.xml
 coverage*.json
 node_modules/
+photolib-organizer.db
+photolib-organizer.db-*

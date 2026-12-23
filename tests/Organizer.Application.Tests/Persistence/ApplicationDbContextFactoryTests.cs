@@ -1,4 +1,4 @@
-using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Organizer.Application.Persistence;
 
@@ -7,7 +7,7 @@ namespace Organizer.Application.Tests.Persistence;
 public class ApplicationDbContextFactoryTests
 {
     [Fact]
-    public void CreateDbContext_AppliesJsonEnvironmentAndCommandLineOverSqlExpressFallback()
+    public void CreateDbContext_AppliesJsonEnvironmentAndCommandLineOverSqliteFallback()
     {
         const string envKey = "ConnectionStrings__PhotolibOrganizerDb";
         const string setting = "ConnectionStrings:PhotolibOrganizerDb";
@@ -20,20 +20,20 @@ public class ApplicationDbContextFactoryTests
             var args = new[] { "--contentRoot", directory.FullName, "--environment", "Production" };
             Environment.SetEnvironmentVariable(envKey, null);
             using var fallback = factory.CreateDbContext(args);
-            Assert.Equal(@".\SQLEXPRESS",
-                new SqlConnectionStringBuilder(fallback.Database.GetConnectionString()).DataSource);
+            Assert.True(fallback.Database.IsSqlite());
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "photolib-organizer.db"), GetDataSource(fallback));
 
             File.WriteAllText(Path.Combine(directory.FullName, "appsettings.json"),
-                """{"ConnectionStrings":{"PhotolibOrganizerDb":"Server=unused;Database=json"}}""");
+                """{"ConnectionStrings":{"PhotolibOrganizerDb":"Data Source=json.db"}}""");
             using var json = factory.CreateDbContext(args);
-            Assert.Equal("json", GetDatabaseName(json));
+            Assert.Equal("json.db", GetDataSource(json));
 
-            Environment.SetEnvironmentVariable(envKey, "Server=unused;Database=environment");
+            Environment.SetEnvironmentVariable(envKey, "Data Source=environment.db");
             using var environment = factory.CreateDbContext(args);
-            Assert.Equal("environment", GetDatabaseName(environment));
+            Assert.Equal("environment.db", GetDataSource(environment));
 
-            using var commandLine = factory.CreateDbContext([.. args, $"--{setting}", "Server=unused;Database=cli"]);
-            Assert.Equal("cli", GetDatabaseName(commandLine));
+            using var commandLine = factory.CreateDbContext([.. args, $"--{setting}", "Data Source=cli.db"]);
+            Assert.Equal("cli.db", GetDataSource(commandLine));
         }
         finally
         {
@@ -47,12 +47,10 @@ public class ApplicationDbContextFactoryTests
     {
         using var context = new ApplicationDbContextFactory().CreateDbContext([]);
 
-        Assert.Equal(
-            ["20230108110752_CreateOrganizerDB", "20230109174106_AddLatLongLocation"],
-            context.Database.GetMigrations());
+        Assert.EndsWith("_InitialSqlite", Assert.Single(context.Database.GetMigrations()));
         Assert.False(context.Database.HasPendingModelChanges());
     }
 
-    private static string GetDatabaseName(ApplicationDbContext context) =>
-        new SqlConnectionStringBuilder(context.Database.GetConnectionString()).InitialCatalog;
+    private static string GetDataSource(ApplicationDbContext context) =>
+        new SqliteConnectionStringBuilder(context.Database.GetConnectionString()).DataSource;
 }

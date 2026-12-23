@@ -12,16 +12,14 @@ public class PhotoFileConfiguration : IEntityTypeConfiguration<PhotoFile>
         builder.HasIndex(e => e.Hash);
         builder.HasIndex(e => e.Location);
 
-        builder.Property(e => e.Id)
-            .HasDefaultValueSql("NEWID()");
-        
         builder.Property(e => e.FileName)
             .IsRequired()
             .HasMaxLength(200);
         
         builder.Property(e => e.FilePath)
             .IsRequired()
-            .HasMaxLength(500);
+            .HasMaxLength(500)
+            .UseCollation("BINARY");
         
         builder.Property(e => e.FileExtension)
             .IsRequired()
@@ -29,8 +27,6 @@ public class PhotoFileConfiguration : IEntityTypeConfiguration<PhotoFile>
         
         builder.Property(e => e.Hash).HasMaxLength(500);
         
-        builder.Property(e => e.Longitude).HasColumnType("decimal(9,6)");
-        builder.Property(e => e.Latitude).HasColumnType("decimal(9,6)");
         builder.Property(e => e.Location).HasMaxLength(500);
     }
 }
