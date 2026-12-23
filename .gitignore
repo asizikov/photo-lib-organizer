@@ -5,3 +5,12 @@ riderModule.iml
 /_ReSharper.Caches/
 .idea
 .DS_Store
+*.DotSettings.user
+*.user
+*.suo
+.vs/
+TestResults/
+*.trx
+coverage*.xml
+coverage*.json
+node_modules/

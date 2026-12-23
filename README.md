@@ -11,7 +11,6 @@ There are a few things that it does at the moment:
 ## Prerequisites
 
 - A .NET SDK that can build `net10.0` (.NET 10 or later). Running the app or tests normally requires the .NET 10 runtime (`Microsoft.NETCore.App` 10.0.x), which is included in the .NET 10 SDK. A newer SDK can build the solution but does not provide the .NET 10 runtime.
-- Node.js and npm for the solution's web frontend build.
 - SQL Server for running the organizer. The dev container includes SQL Server 2022.
 
 ## Build and run
