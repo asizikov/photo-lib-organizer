@@ -12,8 +12,8 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddApplication(this IServiceCollection services,
         IConfiguration contextConfiguration)
     {
-        var connectionString = contextConfiguration.GetConnectionString("PhotolibOrganizerDb");
-        services.AddDbContext<ApplicationDbContext>(options => options.UseSqlServer(connectionString));
+        var connectionString = SqliteDatabase.GetConnectionString(contextConfiguration);
+        services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString));
 
         services.AddTransient<IFileDataExtractorService, FileDataExtractorService>();
         services.AddSingleton<IFileNameParser, FileNameParser>();
@@ -21,6 +21,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFileCreatedDateUpdater, FileCreatedDateUpdater>();
         services.AddScoped<IPhotoFileIndexer, PhotoFileIndexer>();
         services.AddScoped<IPhotoFileStore, PhotoFileStore>();
+        services.AddHostedService<SqliteDatabase>();
         services.AddHostedService<WorkflowService>();
         services.AddOptions<OrganizerOptions>()
             .Bind(contextConfiguration.GetSection(OrganizerOptions.Key))

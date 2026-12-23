@@ -63,7 +63,7 @@ public class FileDataExtractorService : IFileDataExtractorService
                     photoFileEntity.Longitude = geoLocation.Longitude;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ImageProcessingException)
             {
                 logger.LogError(ex, "failed to extract metadata for file {FilePath}", filePath);
             }

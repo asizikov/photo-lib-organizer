@@ -40,14 +40,14 @@ public class ServiceCollectionExtensionsTests
             })
             .ConfigureAppConfiguration(builder => builder.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PhotolibOrganizerDb"] = "Server=unused;Database=unused",
+                ["ConnectionStrings:PhotolibOrganizerDb"] = "Data Source=unused.db",
                 [$"{OrganizerOptions.Key}:MaxDegreeOfParallelism"] = "3"
             }))
             .ConfigureServices((context, services) => services.AddApplication(context.Configuration))
             .Build();
         var provider = host.Services;
 
-        Assert.IsType<WorkflowService>(Assert.Single(provider.GetServices<IHostedService>()));
+        Assert.Single(provider.GetServices<IHostedService>().OfType<WorkflowService>());
         Assert.NotNull(provider.GetRequiredService<IIndexBuilder>());
         Assert.NotNull(provider.GetRequiredService<IFileCreatedDateUpdater>());
         Assert.Equal(3, provider.GetRequiredService<IOptions<OrganizerOptions>>().Value.MaxDegreeOfParallelism);

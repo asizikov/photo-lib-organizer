@@ -5,13 +5,13 @@ Weekend-ish project that I use to organize a dump of my photos.
 There are a few things that it does at the moment: 
 
 * Scans a directory and builds an index (Filename, location, EXIF information, Hash)
-* Detects duplicates based on hash value and build an html page for me to review
+* Finds potential duplicates by matching file hashes
 * Updates file created dates to photo taken date when mismatch is detected
 
 ## Prerequisites
 
 - A .NET SDK that can build `net10.0` (.NET 10 or later). Running the app or tests normally requires the .NET 10 runtime (`Microsoft.NETCore.App` 10.0.x), which is included in the .NET 10 SDK. A newer SDK can build the solution but does not provide the .NET 10 runtime.
-- SQL Server for running the organizer. The dev container includes SQL Server 2022.
+- No database server is required. The optional dev container provides the .NET 10 SDK.
 
 ## Build and run
 
@@ -21,11 +21,12 @@ From the repository root, build the solution:
 dotnet build
 ```
 
-Run from the application directory. The default photo path is a blank placeholder; override it with a test photo directory on the first run because the organizer can modify file creation dates. Settings load in this order, with later sources taking precedence: `appsettings.json`, `appsettings.{Environment}.json`, user secrets in `Development`, environment variables, then command-line arguments.
+Run from the application directory. Point the organizer at a **copy** of your photos for a test run: it can modify file creation dates. Keep the index outside the directory being scanned. Settings load in this order, with later sources taking precedence: `appsettings.json`, `appsettings.{Environment}.json`, user secrets in `Development`, environment variables, then command-line arguments.
 
 ```sh
 cd src/Organizer.Application
-dotnet run -- --AppConfiguration:OrganizerConfiguration:DirectoriesToProcess:0 /path/to/test-photos
+dotnet run -- --AppConfiguration:OrganizerConfiguration:DirectoriesToProcess:0 /path/to/test-photos \
+  --ConnectionStrings:PhotolibOrganizerDb "Data Source=/path/to/test-index.db"
 ```
 
 Use double underscores for environment variables and a zero-based index for each directory:
@@ -34,10 +35,10 @@ Use double underscores for environment variables and a zero-based index for each
 AppConfiguration__OrganizerConfiguration__DirectoriesToProcess__0=/path/to/test-photos dotnet run
 ```
 
-Override the default SQL Server connection via `ConnectionStrings__PhotolibOrganizerDb` or `--ConnectionStrings:PhotolibOrganizerDb`. For a persistent local override, put the connection string in user secrets rather than in tracked files:
+By default, the app creates `photolib-organizer.db` next to the application binary (typically `bin/Debug/net10.0` for `dotnet run`). Use a writable, persistent directory outside the build output if you want to keep the index when cleaning or redeploying the app. Override it via `ConnectionStrings__PhotolibOrganizerDb` or `--ConnectionStrings:PhotolibOrganizerDb`; relative override paths resolve from the working directory. Use a local file backed by a filesystem that supports SQLite WAL. The default busy timeout is 30 seconds and can be overridden with `Default Timeout` in the connection string. For a persistent local override, use user secrets:
 
 ```sh
-dotnet user-secrets set "ConnectionStrings:PhotolibOrganizerDb" "<your SQL Server connection string>"
+dotnet user-secrets set "ConnectionStrings:PhotolibOrganizerDb" "Data Source=/path/to/photo-index.db"
 dotnet user-secrets set "AppConfiguration:OrganizerConfiguration:DirectoriesToProcess:0" "/path/to/test-photos"
 DOTNET_ENVIRONMENT=Development dotnet run
 ```
@@ -46,7 +47,7 @@ DOTNET_ENVIRONMENT=Development dotnet run
 
 ## Test
 
-From the repository root, run `dotnet test`. If you only have a newer runtime installed, opt in to major runtime roll-forward for that invocation:
+From the repository root, run `dotnet test`. The integration test uses synthetic photos and a temporary SQLite file with no external services. If you only have a newer runtime installed, opt in to major runtime roll-forward for that invocation:
 
 ```sh
 DOTNET_ROLL_FORWARD=Major dotnet test
@@ -56,12 +57,23 @@ Use the same prefix with `dotnet run` for the console app if needed.
 
 ## EF Core migrations
 
-The app project contains the SQL Server context, design-time factory, and existing migrations. The factory reads the same configuration sources from the working directory and falls back to local SQL Express if no connection string is configured. To forward command-line settings to it, append them after `--` in a `dotnet ef` command. With `dotnet-ef` installed, check migration discovery and model parity from the repository root without connecting to SQL Server:
+The app applies SQLite migrations and enables write-ahead logging (WAL) before scanning any photos. The original SQL Server migrations were replaced with one SQLite baseline. There is no data migration: remove any old connection-string overrides and rerun the organizer to rebuild the index from your photos.
+
+File paths are unique and matched case-sensitively. SQLite keeps the model's string length metadata but does not enforce those lengths. The design-time factory uses the same SQLite defaults and configuration sources as the app. With `dotnet-ef` installed, check migration discovery and model parity:
 
 ```sh
 cd src/Organizer.Application
 dotnet ef migrations list --no-connect
 dotnet ef migrations has-pending-model-changes
+```
+
+## Find duplicates
+
+From the repository root, use the optional `sqlite3` CLI to list all paths in each matching hash group. `query_only` prevents data changes while allowing SQLite to manage its WAL sidecars:
+
+```sh
+db=/path/to/photo-index.db
+test -f "$db" && sqlite3 -bail -header -column -cmd 'PRAGMA query_only = ON;' "$db" < dbscripts/find-duplicates.sql
 ```
 
 ## Architecture
@@ -71,7 +83,8 @@ dotnet ef migrations has-pending-model-changes
 
 ```mermaid
 flowchart TD
-    Start([Application Start]) --> WF[WorkflowService\nBackgroundService]
+    Start([Application Start]) --> INIT[Apply SQLite migrations and enable WAL]
+    INIT --> WF[WorkflowService\nBackgroundService]
 
     WF -->|for each configured directory| BI[IndexBuilder]
     
@@ -94,7 +107,7 @@ flowchart TD
         end
         
         STORE --> CTX[ApplicationDbContext]
-        CTX --> DB[(MS SQL\nPhotoFiles)]
+        CTX --> DB[(SQLite\nPhotoFiles)]
     end
 
     WF -->|after indexing| UFD[FileCreatedDateUpdater]
@@ -115,7 +128,7 @@ flowchart TD
 ## Tech stack
 
 * .NET 10
-* MS SQL
+* SQLite
 
 ## Plans
 

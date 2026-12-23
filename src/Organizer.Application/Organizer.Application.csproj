@@ -15,7 +15,7 @@
         <PrivateAssets>all</PrivateAssets>
         <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       </PackageReference>
-      <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
+      <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
       <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
       <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     </ItemGroup>
@@ -23,9 +23,6 @@
     <ItemGroup>
         <None Update="appsettings.json">
             <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-        </None>
-        <None Update="appsettings.Codespaces.json">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
     </ItemGroup>
 
