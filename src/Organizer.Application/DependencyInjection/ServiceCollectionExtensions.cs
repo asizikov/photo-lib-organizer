@@ -22,7 +22,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPhotoFileIndexer, PhotoFileIndexer>();
         services.AddScoped<IPhotoFileStore, PhotoFileStore>();
         services.AddHostedService<WorkflowService>();
-        services.Configure<OrganizerOptions>(contextConfiguration.GetSection(OrganizerOptions.Key));
+        services.AddOptions<OrganizerOptions>()
+            .Bind(contextConfiguration.GetSection(OrganizerOptions.Key))
+            .Validate(options => options.MaxDegreeOfParallelism > 0, "MaxDegreeOfParallelism must be greater than zero.");
         return services;
     }
 }

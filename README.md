@@ -28,6 +28,8 @@ cd src/Organizer.Application
 dotnet run
 ```
 
+`AppConfiguration:OrganizerConfiguration:MaxDegreeOfParallelism` sets the maximum number of files processed concurrently in either phase. It defaults to `10` and must be positive. Compare the elapsed time and files/sec logged for each phase to tune it for your storage. Throughput counts all attempted files, including those skipped after an error.
+
 ## Test
 
 From the repository root, run `dotnet test`. If you only have a newer runtime installed, opt in to major runtime roll-forward for that invocation:
@@ -61,9 +63,8 @@ flowchart TD
     
     subgraph indexing ["Phase 1: Build Index"]
         BI --> ENUM[Recursively enumerate files]
-        ENUM -->|file paths| CH[Channel&lt;string&gt;\nBounded 1000]
-        
-        CH -->|10 consumer tasks| EXT[PhotoFileIndexer]
+        ENUM -->|lazy file paths| INDEXLOOP[Parallel.ForEachAsync]
+        INDEXLOOP -->|bounded concurrency| EXT[PhotoFileIndexer]
         
         subgraph extraction ["Per-file DI scope"]
             EXT --> FDE[FileDataExtractorService]
@@ -87,8 +88,8 @@ flowchart TD
     subgraph datefix ["Phase 2: Fix File Dates"]
         UFD --> QUERY[Query files where\nPhotoTaken ≠ FileCreated]
         DB --> QUERY
-        QUERY --> CH2[Channel&lt;FileData&gt;\nBounded 1000]
-        CH2 -->|10 consumer tasks| SETDATE[Set file creation time\nto PhotoTaken date]
+        QUERY -->|streamed rows| DATELOOP[Parallel.ForEachAsync]
+        DATELOOP -->|bounded concurrency| SETDATE[Set file creation time\nto PhotoTaken date]
         SETDATE -->|persist FileCreated| DB
     end
 

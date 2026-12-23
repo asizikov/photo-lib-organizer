@@ -30,11 +30,19 @@ public class WorkflowService : BackgroundService
         logger.LogInformation("WorkflowService.RunAsync");
 
         var stopwatch = Stopwatch.StartNew();
-        
+        var processed = 0L;
+        var indexed = 0L;
+
         foreach (var sourceDirectory in config.Value.DirectoriesToProcess)
         {
-            await indexBuilder.BuildIndexAsync(sourceDirectory, stoppingToken);
+            var result = await indexBuilder.BuildIndexAsync(sourceDirectory, stoppingToken);
+            processed += result.Processed;
+            indexed += result.Indexed;
         }
+
+        var elapsed = stopwatch.Elapsed.TotalSeconds;
+        logger.LogInformation("Indexing: indexed {Indexed} of {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
+            indexed, processed, elapsed, elapsed > 0 ? processed / elapsed : 0);
 
         await fileCreatedDateUpdater.UpdateFileCreatedDatesAsync(stoppingToken);
 

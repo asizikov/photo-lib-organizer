@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Organizer.Application.Configuration;
 using Organizer.Application.DependencyInjection;
 using Organizer.Application.Persistence;
 using Organizer.Application.Services;
@@ -20,7 +22,8 @@ public class ServiceCollectionExtensionsTests
             })
             .ConfigureAppConfiguration(builder => builder.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PhotolibOrganizerDb"] = "Server=unused;Database=unused"
+                ["ConnectionStrings:PhotolibOrganizerDb"] = "Server=unused;Database=unused",
+                [$"{OrganizerOptions.Key}:MaxDegreeOfParallelism"] = "3"
             }))
             .ConfigureServices((context, services) => services.AddApplication(context.Configuration))
             .Build();
@@ -29,6 +32,7 @@ public class ServiceCollectionExtensionsTests
         Assert.IsType<WorkflowService>(Assert.Single(provider.GetServices<IHostedService>()));
         Assert.NotNull(provider.GetRequiredService<IIndexBuilder>());
         Assert.NotNull(provider.GetRequiredService<IFileCreatedDateUpdater>());
+        Assert.Equal(3, provider.GetRequiredService<IOptions<OrganizerOptions>>().Value.MaxDegreeOfParallelism);
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IPhotoFileIndexer>());
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IPhotoFileStore>());
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<ApplicationDbContext>());

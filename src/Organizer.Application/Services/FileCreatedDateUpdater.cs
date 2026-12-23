@@ -1,7 +1,9 @@
-﻿using System.Threading.Channels;
+﻿using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Organizer.Application.Configuration;
 using Organizer.Application.Persistence;
 
 namespace Organizer.Application.Services;
@@ -15,89 +17,49 @@ public class FileCreatedDateUpdater : IFileCreatedDateUpdater
 {
     private readonly IServiceScopeFactory scopeFactory;
     private readonly ILogger<FileCreatedDateUpdater> logger;
+    private readonly IOptions<OrganizerOptions> options;
 
     public FileCreatedDateUpdater(IServiceScopeFactory scopeFactory,
-        ILogger<FileCreatedDateUpdater> logger)
+        ILogger<FileCreatedDateUpdater> logger, IOptions<OrganizerOptions> options)
     {
         this.scopeFactory = scopeFactory;
         this.logger = logger;
+        this.options = options;
     }
     
     public async Task UpdateFileCreatedDatesAsync(CancellationToken cancellationToken)
     {
-        var channel = Channel.CreateBounded<FileData>(new BoundedChannelOptions(1000)
+        cancellationToken.ThrowIfCancellationRequested();
+        var stopwatch = Stopwatch.StartNew();
+        var processed = 0L;
+        var updated = 0L;
+        await using (var scope = scopeFactory.CreateAsyncScope())
         {
-            FullMode = BoundedChannelFullMode.Wait,
-            SingleWriter = true,
-            SingleReader = false
-        });
-        var writer = channel.Writer;
-        var consumerTasks = InitConsumerTasks(channel, cancellationToken);
-
-        var producerTask = Task.Run(() => ProducerTask(writer, cancellationToken), cancellationToken);
-
-        await Task.WhenAll(producerTask, Task.WhenAll(consumerTasks));
-    }
-    
-    private async Task ProducerTask(ChannelWriter<FileData> writer, CancellationToken stoppingToken)
-    {
-        logger.LogInformation("ProducerTasks started");
-
-        try
-        {
-            await using var scope = scopeFactory.CreateAsyncScope();
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-
-            await foreach (var file in context.PhotoFiles
-                               .AsNoTracking()
-                               .Where(x => x.PhotoTaken != x.FileCreated && x.PhotoTaken != null)
-                               .AsAsyncEnumerable().WithCancellation(stoppingToken))
+            var files = context.PhotoFiles
+                .AsNoTracking()
+                .Where(x => x.PhotoTaken != x.FileCreated && x.PhotoTaken != null)
+                .Select(x => new FileData(x.Id, x.FilePath, x.PhotoTaken!.Value))
+                .AsAsyncEnumerable();
+            await Parallel.ForEachAsync(files, new ParallelOptions
             {
-                if (stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogInformation("CancellationRequested");
-                    break;
-                }
-
-                await writer.WriteAsync(new FileData(file.Id, file.FilePath, file.PhotoTaken!.Value), stoppingToken);
-            }
-        }
-        finally
-        {
-            writer.TryComplete();
-        }
-    }
-
-    private IEnumerable<Task> InitConsumerTasks(Channel<FileData> channel, CancellationToken stoppingToken)
-    {
-        var tasks = new List<Task>();
-        for (var i = 0; i < 10; i++)
-        {
-            tasks.Add(Task.Run(ConsumerTask, CancellationToken.None));
-        }
-
-        return tasks;
-
-        async Task ConsumerTask()
-        {
-            var taskId = Guid.NewGuid();
-            logger.LogInformation("Consumer Thread {TaskId} started", taskId);
-            var counter = 0L;
-            while (await channel.Reader.WaitToReadAsync(stoppingToken))
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = options.Value.MaxDegreeOfParallelism
+            }, async (file, token) =>
             {
-                if (stoppingToken.IsCancellationRequested)
+                token.ThrowIfCancellationRequested();
+                if (await UpdateFileAsync(file, token))
                 {
-                    logger.LogInformation("CancellationRequested stopping thread {TaskId}", taskId);
-                    break;
+                    Interlocked.Increment(ref updated);
                 }
 
-                if (channel.Reader.TryRead(out var fileData) && await UpdateFileAsync(fileData, stoppingToken))
-                {
-                    counter++;
-                }
-            }
-            logger.LogInformation("Update File Created Dates Thread {TaskId} finished. Updated {Counter} files", taskId, counter);
+                Interlocked.Increment(ref processed);
+            });
         }
+
+        var elapsed = stopwatch.Elapsed.TotalSeconds;
+        logger.LogInformation("File date updates: updated {Updated} of {Processed} files in {ElapsedSeconds:F3} s ({FilesPerSecond:F2} files/sec)",
+            updated, processed, elapsed, elapsed > 0 ? processed / elapsed : 0);
     }
 
     private async Task<bool> UpdateFileAsync(FileData fileData, CancellationToken stoppingToken)

@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Organizer.Application.Configuration;
 using Organizer.Application.Persistence;
 using Organizer.Application.Services;
 using Organizer.Domain.Entities;
@@ -43,7 +45,7 @@ public sealed class FileCreatedDateUpdaterTests : IDisposable
         }
 
         var sut = new FileCreatedDateUpdater(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<FileCreatedDateUpdater>.Instance);
+            NullLogger<FileCreatedDateUpdater>.Instance, Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = 1 }));
 
         await sut.UpdateFileCreatedDatesAsync(CancellationToken.None);
 

@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
+using Organizer.Application.Configuration;
 using Organizer.Application.Services;
 
 namespace Organizer.Application.Tests.Services;
@@ -45,12 +47,56 @@ public sealed class IndexBuilderTests : IDisposable
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         var sut = new IndexBuilder(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<IndexBuilder>.Instance);
+            NullLogger<IndexBuilder>.Instance, Options.Create(new OrganizerOptions()));
 
-        await sut.BuildIndexAsync(_root, CancellationToken.None);
+        var result = await sut.BuildIndexAsync(_root, CancellationToken.None);
 
+        Assert.Equal((3L, 2L), result);
         Assert.Equal(new[] { failing, nested, deeplyNested }.Order(), processed.Order());
         Assert.Equal(3, disposedScopes);
+    }
+
+    [Fact]
+    public async Task BuildIndexAsync_UsesConfiguredParallelismAndCancelsInFlightWork()
+    {
+        const int parallelism = 2;
+        for (var i = 0; i < 6; i++)
+        {
+            CreateFile($"{i}.jpg");
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        var started = 0;
+        var workersReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var indexer = new Mock<IPhotoFileIndexer>();
+        indexer.Setup(x => x.IndexFileAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, CancellationToken token) =>
+            {
+                if (Interlocked.Increment(ref started) == parallelism)
+                {
+                    workersReady.SetResult();
+                }
+
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return Guid.NewGuid();
+            });
+        var services = new ServiceCollection().AddScoped<IPhotoFileIndexer>(_ => indexer.Object);
+        await using var provider = services.BuildServiceProvider();
+        var sut = new IndexBuilder(provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<IndexBuilder>.Instance, Options.Create(new OrganizerOptions { MaxDegreeOfParallelism = parallelism }));
+
+        var indexing = sut.BuildIndexAsync(_root, cancellation.Token);
+        try
+        {
+            await workersReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => indexing.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+
+        Assert.Equal(parallelism, started);
     }
 
     private string CreateFile(string relativePath)

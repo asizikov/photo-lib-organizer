@@ -1,12 +1,13 @@
-﻿using System.Threading.Channels;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Organizer.Application.Configuration;
 
 namespace Organizer.Application.Services;
 
 public interface IIndexBuilder
 {
-    Task BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken);
+    Task<(long Processed, long Indexed)> BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken);
 }
 
 public class IndexBuilder : IIndexBuilder
@@ -19,87 +20,39 @@ public class IndexBuilder : IIndexBuilder
 
     private readonly IServiceScopeFactory scopeFactory;
     private readonly ILogger<IndexBuilder> logger;
+    private readonly IOptions<OrganizerOptions> options;
 
-    public IndexBuilder(IServiceScopeFactory scopeFactory, ILogger<IndexBuilder> logger)
+    public IndexBuilder(IServiceScopeFactory scopeFactory, ILogger<IndexBuilder> logger,
+        IOptions<OrganizerOptions> options)
     {
         this.scopeFactory = scopeFactory;
         this.logger = logger;
+        this.options = options;
     }
 
-    public async Task BuildIndexAsync(string sourceDirectory, CancellationToken stoppingToken)
+    public async Task<(long Processed, long Indexed)> BuildIndexAsync(string sourceDirectory,
+        CancellationToken stoppingToken)
     {
-        var channel = Channel.CreateBounded<string>(new BoundedChannelOptions(1000)
+        stoppingToken.ThrowIfCancellationRequested();
+        var files = Directory.EnumerateFiles(sourceDirectory, "*", FileEnumerationOptions);
+        var processed = 0L;
+        var indexed = 0L;
+        await Parallel.ForEachAsync(files, new ParallelOptions
         {
-            FullMode = BoundedChannelFullMode.Wait,
-            SingleWriter = true,
-            SingleReader = false
+            CancellationToken = stoppingToken,
+            MaxDegreeOfParallelism = options.Value.MaxDegreeOfParallelism
+        }, async (filePath, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (await ProcessFileAsync(filePath, token))
+            {
+                Interlocked.Increment(ref indexed);
+            }
+
+            Interlocked.Increment(ref processed);
         });
-        var writer = channel.Writer;
-        var extractorTasks = InitFileDataExtractors(channel, stoppingToken);
-        var directory = sourceDirectory;
 
-        var producerTask = Task.Run(() => ProducerTask(writer, directory, stoppingToken), stoppingToken);
-
-        await Task.WhenAll(producerTask, Task.WhenAll(extractorTasks));
-    }
-
-    private async Task ProducerTask(ChannelWriter<string> writer, string directory, CancellationToken stoppingToken)
-    {
-        logger.LogInformation("ProducerTasks started");
-        try
-        {
-            foreach (var filePath in Directory.EnumerateFiles(directory, "*", FileEnumerationOptions))
-            {
-                if (stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogInformation("CancellationRequested");
-                    break;
-                }
-
-                await writer.WriteAsync(filePath, stoppingToken);
-            }
-        }
-        finally
-        {
-            writer.TryComplete();
-        }
-    }
-
-    private IEnumerable<Task> InitFileDataExtractors(Channel<string> channel, CancellationToken stoppingToken)
-    {
-        var tasks = new List<Task>();
-        for (var i = 0; i < 10; i++)
-        {
-            tasks.Add(Task.Run(ConsumerTask, CancellationToken.None));
-        }
-
-        return tasks;
-
-        async Task ConsumerTask()
-        {
-            var taskId = Guid.NewGuid();
-            var counter = 0L;
-            logger.LogInformation("Data Extractor Thread {TaskId} started", taskId);
-            while (await channel.Reader.WaitToReadAsync(stoppingToken))
-            {
-                if (stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogInformation("CancellationRequested stopping thread {TaskId}", taskId);
-                    break;
-                }
-
-                if (channel.Reader.TryRead(out var filePath))
-                {
-                    if (await ProcessFileAsync(filePath, stoppingToken))
-                    {
-                        counter++;
-                    }
-                }
-            }
-
-            logger.LogInformation("Data Extractor Thread {TaskId} finished, inserted {Counter} records", taskId,
-                counter);
-        }
+        return (processed, indexed);
     }
 
     private async Task<bool> ProcessFileAsync(string filePath, CancellationToken stoppingToken)
