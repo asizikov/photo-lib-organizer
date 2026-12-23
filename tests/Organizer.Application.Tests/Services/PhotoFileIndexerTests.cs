@@ -3,7 +3,7 @@ using Moq;
 using Organizer.Application.Services;
 using Organizer.Domain.Entities;
 
-namespace PhotoLib.Organizer.Application.Tests.Services;
+namespace Organizer.Application.Tests.Services;
 
 public class PhotoFileIndexerTests
 {

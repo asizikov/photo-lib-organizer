@@ -2,7 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Organizer.Infrastructure.Persistence;
+using Organizer.Application.Persistence;
 
 namespace Organizer.Application.Services;
 
@@ -46,7 +46,7 @@ public class FileCreatedDateUpdater : IFileCreatedDateUpdater
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
-            var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
             await foreach (var file in context.PhotoFiles
                                .AsNoTracking()
@@ -107,7 +107,7 @@ public class FileCreatedDateUpdater : IFileCreatedDateUpdater
             File.SetCreationTime(fileData.FilePath, fileData.PhotoTaken);
 
             await using var scope = scopeFactory.CreateAsyncScope();
-            var context = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var photoFile = await context.PhotoFiles.FirstOrDefaultAsync(x => x.Id == fileData.Id, stoppingToken);
             if (photoFile is null)
             {

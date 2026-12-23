@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-namespace Organizer.Infrastructure.Persistence.Migrations
+namespace Organizer.Application.Persistence.Migrations
 {
     /// <inheritdoc />
     public partial class CreateOrganizerDB : Migration

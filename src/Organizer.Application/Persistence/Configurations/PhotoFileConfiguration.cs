@@ -2,7 +2,7 @@
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Organizer.Domain.Entities;
 
-namespace Organizer.Infrastructure.Persistence.Configurations;
+namespace Organizer.Application.Persistence.Configurations;
 
 public class PhotoFileConfiguration : IEntityTypeConfiguration<PhotoFile>
 {

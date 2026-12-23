@@ -1,6 +1,6 @@
 using Organizer.Application.Services;
 
-namespace PhotoLib.Organizer.Application.Tests;
+namespace Organizer.Application.Tests;
 
 public class FileNameParserTests
 {
