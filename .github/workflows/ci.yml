@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test-audit:
+    name: Build, test, and audit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj') }}
+
+      - run: dotnet restore
+      - run: dotnet build --no-restore -warnaserror
+      - run: dotnet test --no-build --logger trx --results-directory TestResults
+
+      - name: Audit NuGet packages
+        shell: bash
+        run: |
+          dotnet list package --vulnerable --include-transitive --format json --output-version 1 > "$RUNNER_TEMP/nuget-audit.json"
+          cat "$RUNNER_TEMP/nuget-audit.json"
+          jq -e '
+            if .version != 1 or (.projects | type != "array" or length == 0) then
+              error("Invalid NuGet audit report")
+            elif any(.projects[] | .frameworks[]? | (.topLevelPackages[]?, .transitivePackages[]?); (.vulnerabilities // []) | length > 0) then
+              error("Vulnerable NuGet packages found")
+            else
+              true
+            end
+          ' "$RUNNER_TEMP/nuget-audit.json"
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults/*.trx
+          if-no-files-found: ignore

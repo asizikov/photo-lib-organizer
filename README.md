@@ -1,5 +1,7 @@
 # photo-lib-organizer
 
+[![CI](https://github.com/asizikov/photo-lib-organizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/asizikov/photo-lib-organizer/actions/workflows/ci.yml)
+
 Weekend-ish project that I use to organize a dump of my photos. 
 
 There are a few things that it does at the moment: 
