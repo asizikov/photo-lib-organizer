@@ -4,21 +4,25 @@ sqlfiles="false"
 SApassword=$1
 dacpath=$2
 sqlpath=$3
+sqlcmd=(/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SApassword" -C -d master -b)
 
-echo "SELECT * FROM SYS.DATABASES" | dd of=testsqlconnection.sql
+sqlReady="false"
 for i in {1..60};
 do
-    /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P $SApassword -d master -i testsqlconnection.sql > /dev/null
-    if [ $? -eq 0 ]
+    if "${sqlcmd[@]}" -Q "SELECT 1" > /dev/null
     then
         echo "SQL server ready"
+        sqlReady="true"
         break
     else
         echo "Not ready yet..."
         sleep 1
     fi
 done
-rm testsqlconnection.sql
+if [ "$sqlReady" != "true" ]; then
+    echo "SQL Server did not become ready" >&2
+    exit 1
+fi
 
 for f in $dacpath/*
 do
@@ -45,7 +49,7 @@ then
         if [ $f == $sqlpath/*".sql" ]
         then
             echo "Executing $f"
-            /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P $SApassword -d master -i $f
+            "${sqlcmd[@]}" -i "$f" || exit 1
         fi
     done
 fi

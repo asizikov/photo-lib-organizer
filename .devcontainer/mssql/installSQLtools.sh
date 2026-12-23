@@ -1,14 +1,15 @@
 #!/bin/bash
-echo "Installing mssql-tools"
-curl -sSL https://packages.microsoft.com/keys/microsoft.asc | (OUT=$(apt-key add - 2>&1) || echo $OUT)
-DISTRO=$(lsb_release -is | tr '[:upper:]' '[:lower:]')
-CODENAME=$(lsb_release -cs)
-echo "deb [arch=amd64] https://packages.microsoft.com/repos/microsoft-${DISTRO}-${CODENAME}-prod ${CODENAME} main" > /etc/apt/sources.list.d/microsoft.list
+set -e
+
+echo "Installing mssql-tools18"
+curl -fsSL -o packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+dpkg -i packages-microsoft-prod.deb
+rm packages-microsoft-prod.deb
 apt-get update
-ACCEPT_EULA=Y apt-get -y install unixodbc-dev msodbcsql17 libunwind8 mssql-tools
+ACCEPT_EULA=Y apt-get -y install mssql-tools18 libunwind8
 
 echo "Installing sqlpackage"
-curl -sSL -o sqlpackage.zip "https://aka.ms/sqlpackage-linux"
+curl -fsSL -o sqlpackage.zip "https://aka.ms/sqlpackage-linux"
 mkdir /opt/sqlpackage
 unzip sqlpackage.zip -d /opt/sqlpackage 
 rm sqlpackage.zip
