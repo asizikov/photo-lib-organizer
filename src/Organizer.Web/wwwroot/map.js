@@ -117,15 +117,13 @@ import { decodeHeif } from "./heif-decoder.js";
             preview.append(placeholder);
             const name = document.createElement("strong");
             name.textContent = file.name;
+            const date = document.createElement("small");
+            date.textContent = `Date taken: ${file.photoTaken?.slice(0, 10) ?? "Unknown"}`;
+            const location = document.createElement("small");
+            location.textContent = `Location: ${file.location?.trim() || "Unknown"}`;
             const path = document.createElement("small");
             path.textContent = file.path;
-            item.append(preview, name);
-            if (file.photoTaken) {
-                const date = document.createElement("small");
-                date.textContent = file.photoTaken.slice(0, 10);
-                item.append(date);
-            }
-            item.append(path);
+            item.append(preview, name, date, location, path);
             fileList.append(item);
         }
     }

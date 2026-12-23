@@ -77,9 +77,23 @@ dotnet run --project src/Organizer.Web -- --urls http://localhost:5180 --Connect
 
 Open <http://localhost:5180>. **Summary** shows the number of indexed files, duplicate groups, extra copies and geotagged files. **Duplicates** compares any copy to the first in its hash group, with indexed metadata and available previews.
 
-**Map** fetches at most 96 clusters per visible area. Zoom in to see up to eight photo previews, then select a preview to open a dismissible gallery without leaving the map. The gallery shows 20 files per page and loads previews as you scroll within it. JPEG, PNG and WebP previews use the browser's image decoder. HEIC and HEIF previews use a WebAssembly decoder loaded from jsDelivr; photos are decoded locally and never sent to the CDN.
+**Map** fetches at most 96 clusters per visible area. Zoom in to see up to eight photo previews, then select a preview to open a dismissible gallery without leaving the map. The gallery shows 20 files per page with the date taken and saved location, and loads previews as you scroll within it. JPEG, PNG and WebP previews use the browser's image decoder. HEIC and HEIF previews use a WebAssembly decoder loaded from jsDelivr; photos are decoded locally and never sent to the CDN.
 
 The dashboard is intended for local use with a trusted index and only accepts loopback requests. SQLite opens the database read-only, but WAL mode can use sidecar files. The map requires internet access for Leaflet and OpenStreetMap tiles; tile requests reveal the map area being viewed to OpenStreetMap, but do not include the indexed photos or metadata.
+
+## Look up places offline
+
+Download and extract the [full Natural Earth GeoPackage](https://naciscdn.org/naturalearth/packages/natural_earth_vector.gpkg.zip) (about 436 MB compressed). The standalone C# app reads it locally. The lookup and report modes are read-only. Run it from the repository root:
+
+```powershell
+dotnet run --file .\tools\map-location.cs -- "C:\data\natural_earth_vector.gpkg" 48.8566 2.3522
+dotnet run --file .\tools\map-location.cs -- "C:\data\natural_earth_vector.gpkg" --photo-index "C:\data\photolib-organizer.db" > photo-locations.jsonl
+dotnet run --file .\tools\map-location.cs -- "C:\data\natural_earth_vector.gpkg" --photo-index "C:\data\photolib-organizer.db" --apply "C:\data\before-location-backfill.db"
+```
+
+Batch mode emits one JSON line per distinct valid GPS pair, with the number of photos at that pair. Missing or ambiguous matches are `null`. Natural Earth uses simplified boundaries. `region` is its administrative subdivision (e.g. the department of Paris); `parentRegion` is the broader geographic grouping when provided (e.g. Ile-de-France). `nearbyCity` is the closest mapped town or city in the same country within 50 km, not a municipality boundary match. Close any process writing to the index before running. Check the exit code before using a redirected report, which contains private GPS coordinates.
+
+`--apply` creates a backup at the specified new path before filling blank `PhotoFiles.Location` values for photos with a country match. It preserves existing labels, leaves unmatched rows alone, and updates only the index, never the photo files.
 
 ## Test
 

@@ -65,7 +65,8 @@ public sealed class PhotoQueries(ApplicationDbContext db)
         Slice(await Cells(viewport, includePreviews: true).Where(point => point.X == x && point.Y == y)
             .OrderBy(point => point.Name).ThenBy(point => point.Id)
             .Skip((page - 1) * PageSize).Take(PageSize + 1)
-            .Select(point => new MapFile(point.Name, point.Path, point.PhotoTaken, point.PreviewId)).ToListAsync(ct));
+            .Select(point => new MapFile(point.Name, point.Path, point.PhotoTaken, point.Location, point.PreviewId))
+            .ToListAsync(ct));
 
     private IQueryable<CellPhoto> Cells(MapViewport viewport, bool includePreviews)
     {
@@ -83,6 +84,7 @@ public sealed class PhotoQueries(ApplicationDbContext db)
                 Name = file.FileName,
                 Path = file.FilePath,
                 PhotoTaken = file.PhotoTaken,
+                Location = file.Location,
                 PreviewId = includePreviews && previewExtensions.Contains(file.FileExtension.ToLower())
                     ? file.Id.ToString() : null,
                 Longitude = file.Longitude!.Value,
@@ -101,6 +103,7 @@ public sealed class PhotoQueries(ApplicationDbContext db)
         public string Name { get; init; } = "";
         public string Path { get; init; } = "";
         public DateTime? PhotoTaken { get; init; }
+        public string? Location { get; init; }
         public string? PreviewId { get; init; }
         public double Longitude { get; init; }
         public double Latitude { get; init; }
@@ -133,4 +136,4 @@ public sealed record DuplicateGroup
 public sealed record DuplicatePair(PhotoFile First, PhotoFile Second, int Count);
 public sealed record PageSlice<T>(IReadOnlyList<T> Items, bool HasNext);
 public sealed record MapCluster(int X, int Y, int Count, double Latitude, double Longitude, string? PreviewId);
-public sealed record MapFile(string Name, string Path, DateTime? PhotoTaken, string? PreviewId);
+public sealed record MapFile(string Name, string Path, DateTime? PhotoTaken, string? Location, string? PreviewId);

@@ -73,7 +73,7 @@ public sealed class PhotoQueriesTests
     }
 
     [Fact]
-    public async Task MapPreviewIdsIdentifySupportedFilesInTheirOwnCell()
+    public async Task MapFilesIncludePreviewIdsAndIndexedMetadata()
     {
         await using var db = await CreateIndexAsync();
         var video = Photo("a-video", null);
@@ -82,6 +82,8 @@ public sealed class PhotoQueriesTests
         var photo = Photo("b-photo", null);
         photo.FileExtension = ".HEIC";
         photo.Latitude = photo.Longitude = 0.5;
+        photo.PhotoTaken = new DateTime(2026, 8, 15, 16, 30, 0);
+        photo.Location = "Near Paris, Ile-de-France, France";
         var otherCell = Photo("other-video", null);
         otherCell.FileExtension = ".mov";
         otherCell.Latitude = otherCell.Longitude = 8.5;
@@ -97,8 +99,18 @@ public sealed class PhotoQueriesTests
 
         var files = (await queries.MapFilesAsync(viewport, sharedCell.X, sharedCell.Y, 1, default)).Items;
         Assert.Collection(files,
-            file => Assert.Null(file.PreviewId),
-            file => Assert.Equal(photo.Id, Guid.Parse(file.PreviewId!)));
+            file =>
+            {
+                Assert.Null(file.PreviewId);
+                Assert.Null(file.PhotoTaken);
+                Assert.Null(file.Location);
+            },
+            file =>
+            {
+                Assert.Equal(photo.Id, Guid.Parse(file.PreviewId!));
+                Assert.Equal(photo.PhotoTaken, file.PhotoTaken);
+                Assert.Equal(photo.Location, file.Location);
+            });
     }
 
     private static PhotoFile Photo(string name, string? hash) => new()
